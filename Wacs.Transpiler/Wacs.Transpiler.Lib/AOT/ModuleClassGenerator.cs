@@ -67,6 +67,8 @@ namespace Wacs.Transpiler.AOT
         private readonly TranspilerOptions? _options;
         private int _initDataId = -1;
         public int InitDataId => _initDataId;
+        internal ModuleInitData InitData { get; private set; } = null!;
+        internal GcTypeEmitter? GcTypes { get; set; }
 
         public ModuleClassGenerator(
             ModuleBuilder moduleBuilder,
@@ -137,6 +139,9 @@ namespace Wacs.Transpiler.AOT
         /// Must be called before Generate() so the constructor can reference the init data ID.
         /// </summary>
         public void PrepareInitData()
+            => PrepareInitData(null);
+
+        internal void PrepareInitData(Dictionary<int, Value[]>? passiveElements)
         {
             var data = new ModuleInitData();
 
@@ -287,13 +292,21 @@ namespace Wacs.Transpiler.AOT
                 }
             }
 
-            for (int i = 0; i < _wasmModule.Elements.Length; i++)
+            if (passiveElements != null)
             {
-                if (_wasmModule.Elements[i].Mode is WasmModule.ElementMode.PassiveMode
-                    && ModuleInit.GetElemSegment(_elemSegmentBaseId + i) is { Length: > 0 } values)
-                    data.PassiveElementSegments[i] = values;
+                data.PassiveElementSegments = passiveElements;
+            }
+            else
+            {
+                for (int i = 0; i < _wasmModule.Elements.Length; i++)
+                {
+                    if (_wasmModule.Elements[i].Mode is WasmModule.ElementMode.PassiveMode
+                        && ModuleInit.GetElemSegment(_elemSegmentBaseId + i) is { Length: > 0 } values)
+                        data.PassiveElementSegments[i] = values;
+                }
             }
 
+            InitData = data;
             _initDataId = InitRegistry.Register(data);
         }
 
@@ -638,7 +651,7 @@ namespace Wacs.Transpiler.AOT
         private void EmitAotLinkedCtorBody(ILGenerator il, LocalBuilder ctxLocal)
         {
             if (_initDataId < 0) PrepareInitData();
-            var data = InitRegistry.Get(_initDataId);
+            var data = InitData;
 
             // (1) Allocate ThinContext with literal memories, tables, globals.
             //     ctx = new ThinContext(memories, tables, globals, null, null);
@@ -677,7 +690,7 @@ namespace Wacs.Transpiler.AOT
             il.Emit(OpCodes.Call, typeof(ThinContext).GetMethod(nameof(ThinContext.UseInstanceSegments))!);
             EmitInitDataIdStamp(il, ctxLocal);
             EmitPassiveDataSegmentRegistrations(il, ctxLocal, data);
-            EmitPassiveElementSegmentRegistrations(il, ctxLocal, data);
+            EmitPassiveElementSegmentRegistrations(il, ctxLocal);
 
             // (10) Allocate ctx.Tags. Each local tag becomes a fresh
             // TagInstance (identity is reference-based, so DefType
@@ -718,86 +731,57 @@ namespace Wacs.Transpiler.AOT
         }
 
         /// <summary>
-        /// For each passive element segment, walk its Initializers
-        /// at transpile time, encode the entries as <c>int[]</c>
-        /// (-1 = null funcref; >=0 = funcIdx), and emit IL that builds
-        /// the array inline + calls
-        /// <see cref="BulkHelpers.InitializePassiveElemSegment"/>.
+        /// Emit the actual reference values so each ref.null retains its heap type.
         /// </summary>
-        private void EmitPassiveElementSegmentRegistrations(ILGenerator il, LocalBuilder ctxLocal, ModuleInitData data)
+        private void EmitPassiveElementSegmentRegistrations(ILGenerator il, LocalBuilder ctxLocal)
         {
-            // Active and declarative segments are in data.ActiveElemIndices
-            // (active = also in data.ActiveElementSegments; declarative =
-            // dropped immediately, no registration needed). Anything else
-            // is passive.
-            var droppedSet = new HashSet<int>(data.ActiveElemIndices);
-
-            var registerHelper = typeof(BulkHelpers).GetMethod(
-                nameof(BulkHelpers.InitializePassiveElemSegment),
-                BindingFlags.Public | BindingFlags.Static)!;
+            var nullRef = typeof(Value).GetConstructor(new[] { typeof(ValType) })!;
+            var funcRef = typeof(Value).GetConstructor(new[] { typeof(ValType), typeof(int) })!;
 
             for (int localIdx = 0; localIdx < _wasmModule.Elements.Length; localIdx++)
             {
-                if (droppedSet.Contains(localIdx)) continue;
                 var elem = _wasmModule.Elements[localIdx];
                 int n = elem.Initializers.Length;
-                if (n == 0) continue;
-
-                var encoded = new int[n];
-                bool ok = true;
-                for (int j = 0; j < n; j++)
-                {
-                    if (!TryEncodeFuncRefInitializer(elem.Initializers[j], out encoded[j]))
-                    {
-                        ok = false;
-                        break;
-                    }
-                }
-                if (!ok) continue;     // gate would have rejected such modules
+                if (!(elem.Mode is WasmModule.ElementMode.PassiveMode) || n == 0) continue;
 
                 il.Emit(OpCodes.Ldloc, ctxLocal);
                 il.Emit(OpCodes.Ldc_I4, localIdx);
                 il.Emit(OpCodes.Ldc_I4, n);
-                il.Emit(OpCodes.Newarr, typeof(int));
+                il.Emit(OpCodes.Newarr, typeof(Value));
                 for (int j = 0; j < n; j++)
                 {
                     il.Emit(OpCodes.Dup);
                     il.Emit(OpCodes.Ldc_I4, j);
-                    il.Emit(OpCodes.Ldc_I4, encoded[j]);
-                    il.Emit(OpCodes.Stelem_I4);
+                    switch (InlinePassiveInitializer(elem.Initializers[j]))
+                    {
+                        case InstRefNull rn:
+                            il.Emit(OpCodes.Ldc_I4, (int)rn.RefType);
+                            il.Emit(OpCodes.Newobj, nullRef);
+                            break;
+                        case InstRefFunc rf:
+                            il.Emit(OpCodes.Ldc_I4, (int)ValType.FuncRef);
+                            il.Emit(OpCodes.Ldc_I4, (int)rf.FunctionIndex.Value);
+                            il.Emit(OpCodes.Newobj, funcRef);
+                            break;
+                        default:
+                            throw new InvalidOperationException($"Unsupported initializer in passive element segment {localIdx}.");
+                    }
+                    il.Emit(OpCodes.Stelem, typeof(Value));
                 }
-                il.Emit(OpCodes.Call, registerHelper);
+                il.Emit(OpCodes.Callvirt, typeof(ThinContext).GetMethod(nameof(ThinContext.SetElementSegment))!);
             }
         }
 
         /// <summary>
-        /// Encode a single passive-element-segment initializer as the
-        /// compact <c>int</c> the runtime helper expects: <c>-1</c> for
-        /// <c>ref.null</c>, the function index for <c>ref.func</c>.
-        /// Returns false on GC-typed / global-dependent shapes (gated
-        /// out by IsAotLinkedFeasible).
+        /// AotLinked can inline a single ref.func or ref.null followed by end.
         /// </summary>
-        private static bool TryEncodeFuncRefInitializer(
-            Wacs.Core.Types.Expression expr, out int encoded)
+        private static InstructionBase? InlinePassiveInitializer(Expression expr)
         {
-            encoded = 0;
-            foreach (var inst in expr.Instructions)
-            {
-                if (inst is Wacs.Core.Instructions.Reference.InstRefFunc rf)
-                {
-                    encoded = (int)rf.FunctionIndex.Value;
-                    return true;
-                }
-                if (inst is Wacs.Core.Instructions.Reference.InstRefNull)
-                {
-                    encoded = -1;
-                    return true;
-                }
-                // Unsupported instruction kind (global.get etc.) — let
-                // the caller fall back to skipping this segment.
-                return false;
-            }
-            return false;
+            var instructions = expr.Instructions._instructions;
+            if (instructions.Count == 0 || instructions.Count > 2) return null;
+            if (instructions.Count == 2 && instructions[1] is not InstEnd)
+                return null;
+            return instructions[0] is InstRefFunc or InstRefNull ? instructions[0] : null;
         }
 
         /// <summary>
@@ -849,7 +833,23 @@ namespace Wacs.Transpiler.AOT
             il.Emit(OpCodes.Ldloc, ctxLocal);
             il.Emit(OpCodes.Ldtoken, ModuleType!);
             il.Emit(OpCodes.Call, typeof(InitRegistry).GetMethod(nameof(InitRegistry.GetModuleId))!);
+            EmitGcTypeRegistrations(il);
             il.Emit(OpCodes.Stfld, typeof(ThinContext).GetField(nameof(ThinContext.InitDataId))!);
+        }
+
+        // The resolved ID is on the stack. Register CLR types from this loaded
+        // assembly before InitializeCore needs them for GC global initializers.
+        private void EmitGcTypeRegistrations(ILGenerator il)
+        {
+            if (GcTypes == null) return;
+            foreach (var (index, type) in GcTypes.EmittedTypes)
+            {
+                il.Emit(OpCodes.Dup);
+                il.Emit(OpCodes.Ldc_I4, index);
+                il.Emit(OpCodes.Ldtoken, type.ClrType);
+                il.Emit(OpCodes.Call, typeof(Type).GetMethod(nameof(Type.GetTypeFromHandle))!);
+                il.Emit(OpCodes.Call, typeof(GcTypeRegistry).GetMethod(nameof(GcTypeRegistry.Register))!);
+            }
         }
 
         /// <summary>
@@ -1261,8 +1261,7 @@ namespace Wacs.Transpiler.AOT
                     $"{_namespace}.__WACSAotData",
                     TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
                 // The maximum segId we see at transpile time bounds the array.
-                _aotDataFields = new FieldBuilder?[InitRegistry.Get(_initDataId)
-                    .SavedDataSegments.Keys.DefaultIfEmpty(0).Max() + 1];
+                _aotDataFields = new FieldBuilder?[InitData.SavedDataSegments.Keys.DefaultIfEmpty(0).Max() + 1];
             }
             if (segId < _aotDataFields!.Length && _aotDataFields[segId] != null)
                 return _aotDataFields[segId]!;
@@ -1314,7 +1313,7 @@ namespace Wacs.Transpiler.AOT
         private List<string> CollectAotLinkedUnsupported()
         {
             if (_initDataId < 0) PrepareInitData();
-            var data = InitRegistry.Get(_initDataId);
+            var data = InitData;
 
             var unsupported = new List<string>();
             if (data.GcGlobalInits.Count > 0)       unsupported.Add($"{data.GcGlobalInits.Count} GC global inits");
@@ -1359,6 +1358,13 @@ namespace Wacs.Transpiler.AOT
                     break;
                 }
             }
+            for (int i = 0; i < _wasmModule.Elements.Length; i++)
+            {
+                var elem = _wasmModule.Elements[i];
+                if (elem.Mode is WasmModule.ElementMode.PassiveMode
+                    && elem.Initializers.Any(expr => InlinePassiveInitializer(expr) == null))
+                    unsupported.Add($"passive element segment {i} with an initializer other than ref.func or ref.null");
+            }
             return unsupported;
         }
 
@@ -1389,7 +1395,7 @@ namespace Wacs.Transpiler.AOT
         {
             if (!IsAotLinkedFeasible()) return false;
             if (_initDataId < 0) PrepareInitData();
-            var data = InitRegistry.Get(_initDataId);
+            var data = InitData;
 
             // Imported functions are fine under AotLinked: the Module-
             // class ctor already accepts an IImports arg whenever
@@ -1421,28 +1427,6 @@ namespace Wacs.Transpiler.AOT
             // Local-only tags are fine — EmitTagsArray allocates a
             // fresh identity-only TagInstance per local tag.
             if (data.ImportedTagCount > 0) return false;
-
-            // Passive element segments now register via
-            // EmitPassiveElementSegmentRegistrations. The encode helper
-            // only handles funcref / null entries — verify every passive
-            // segment's initializers are encodable, otherwise stay on
-            // Standard. (Modules with GC-typed entries are already
-            // gated by IsAotLinkedFeasible's GcElementValues check.)
-            var droppedSet = new HashSet<int>(data.ActiveElemIndices);
-            for (int localIdx = 0; localIdx < _wasmModule.Elements.Length; localIdx++)
-            {
-                if (droppedSet.Contains(localIdx)) continue;
-                var elem = _wasmModule.Elements[localIdx];
-                for (int j = 0; j < elem.Initializers.Length; j++)
-                {
-                    if (!TryEncodeFuncRefInitializer(elem.Initializers[j], out _))
-                        return false;
-                }
-            }
-
-            // Passive data segments are now registered in ModuleInit
-            // by EmitPassiveDataSegmentRegistrations, so they're safe
-            // to auto-promote.
 
             return true;
         }
@@ -1480,7 +1464,7 @@ namespace Wacs.Transpiler.AOT
             if (_embeddedInitField != null) return _embeddedInitField;
             if (_initDataId < 0) PrepareInitData();
 
-            var data = InitRegistry.Get(_initDataId);
+            var data = InitData;
             var bytes = InitDataCodec.Encode(data);
 
             // Holder type + RVA-backed Data field. The synthesized field's
@@ -1549,8 +1533,7 @@ namespace Wacs.Transpiler.AOT
             // === Initialize ThinContext ===
             // Three emission shapes:
             //   Auto:      AotLinked when feasible, else Standard. Default.
-            //   Standard:  InitializationHelper.InitializeFromEmbedded(
-            //                __WACSInit.Data, typeof(Module).TypeHandle).
+            //   Standard:  Resolve the embedded template, then initialize by ID.
             //   AotLinked: ThinContext ctor body inlined as IL constants;
             //              AssertAotLinkedFeasible throws if the module
             //              shape needs the codec stack.
@@ -1577,28 +1560,16 @@ namespace Wacs.Transpiler.AOT
                 // module type identifies the template in either load path.
                 var initDataField = EmitEmbeddedInitData();
 
-                // Build the closed-generic ReadOnlySpan<byte> CreateSpan
-                // MethodInfo and the matching ReadOnlySpan-overload of
-                // InitializeFromEmbedded. The span is consumed by the
-                // helper, which copies into a byte[] once for the codec
-                // call (codec is byte[]-based today; span codec is a
-                // follow-up). Net win over base64: no UTF-16 doubling on
-                // disk, no Convert.FromBase64String at startup.
                 var createSpanOpen = typeof(System.Runtime.CompilerServices.RuntimeHelpers).GetMethod(
                     nameof(System.Runtime.CompilerServices.RuntimeHelpers.CreateSpan),
                     BindingFlags.Public | BindingFlags.Static)!;
                 var createSpanByte = createSpanOpen.MakeGenericMethod(typeof(byte));
-                var initFromEmbedded = typeof(InitializationHelper).GetMethod(
-                    nameof(InitializationHelper.InitializeFromEmbedded),
-                    BindingFlags.Public | BindingFlags.Static,
-                    binder: null,
-                    types: new[] { typeof(ReadOnlySpan<byte>), typeof(RuntimeTypeHandle) },
-                    modifiers: null)!;
-
+                il.Emit(OpCodes.Ldtoken, ModuleType!);
                 il.Emit(OpCodes.Ldtoken, initDataField);
                 il.Emit(OpCodes.Call, createSpanByte);
-                il.Emit(OpCodes.Ldtoken, ModuleType!);
-                il.Emit(OpCodes.Call, initFromEmbedded);
+                il.Emit(OpCodes.Call, typeof(InitRegistry).GetMethod(nameof(InitRegistry.GetEmbeddedModuleId))!);
+                EmitGcTypeRegistrations(il);
+                il.Emit(OpCodes.Call, typeof(InitializationHelper).GetMethod(nameof(InitializationHelper.Initialize))!);
                 il.Emit(OpCodes.Stloc, ctxLocal);
             }
 

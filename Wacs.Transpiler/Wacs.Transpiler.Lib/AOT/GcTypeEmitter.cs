@@ -73,6 +73,12 @@ namespace Wacs.Transpiler.AOT
 
         public IReadOnlyDictionary<int, EmittedGcType> EmittedTypes => _emittedTypes;
 
+        internal void RegisterTypes(int moduleId)
+        {
+            foreach (var (index, type) in _emittedTypes)
+                GcTypeRegistry.Register(moduleId, index, type.ClrType);
+        }
+
         public GcTypeEmitter(ModuleBuilder moduleBuilder, string @namespace, TypesSpace types)
         {
             _moduleBuilder = moduleBuilder;

@@ -206,6 +206,15 @@ namespace Wacs.Transpiler.AOT
             }
         }
 
+        internal static void UpdateElemSegmentIfCurrent(int segId, Value[] original, Value[] values)
+        {
+            lock (_elemLock)
+            {
+                if (_elemSegments.TryGetValue(segId, out var current) && ReferenceEquals(current, original))
+                    _elemSegments[segId] = values;
+            }
+        }
+
         /// <summary>
         /// Register an element segment at a specific id if no entry
         /// already exists. Mirror of

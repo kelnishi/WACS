@@ -85,7 +85,7 @@ namespace Wacs.Transpiler.AOT
         internal void SetDataSegment(int index, byte[] bytes)
             => (_dataSegments ??= new())[index] = bytes;
 
-        internal void SetElementSegment(int index, Value[] elements)
+        public void SetElementSegment(int index, Value[] elements)
             => (_elementSegments ??= new())[index] = elements;
 
         internal byte[]? GetDataSegment(int index)

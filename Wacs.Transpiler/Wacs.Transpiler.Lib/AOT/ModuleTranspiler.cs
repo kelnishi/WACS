@@ -19,6 +19,8 @@ using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.Loader;
+using Wacs.Core.Instructions.GC;
+using Wacs.Core.OpCodes;
 using Wacs.Core.Runtime;
 using Wacs.Core.Runtime.Types;
 using Wacs.Core.Types;
@@ -120,6 +122,8 @@ namespace Wacs.Transpiler.AOT
 
         /// <summary>ID into InitRegistry for this module's initialization data.</summary>
         public int InitDataId { get; set; } = -1;
+        internal ModuleInitData? InitData { get; set; }
+        internal string? PassiveElementSaveError { get; set; }
 
         /// <summary>
         /// The still-open <see cref="ModuleBuilder"/> the transpiler wrote into,
@@ -162,14 +166,14 @@ namespace Wacs.Transpiler.AOT
         // Captured at end of Transpile so Bake can re-evaluate element
         // segments whose initializers depend on emitted GC types being
         // runtime-instantiable (only true after Save+Load).
-        private GcTypeEmitter? _gcTypeEmitterForReeval;
-        private List<(int segId, Wacs.Core.Types.Expression[] inits)>? _pendingElemReeval;
+        private GcTypeEmitter? _gcTypes;
+        private List<(int index, int segId, Value[] original, Expression[] inits)>? _pendingElemReeval;
 
         internal void SetPendingElemReeval(
             GcTypeEmitter gcTypeEmitter,
-            List<(int segId, Wacs.Core.Types.Expression[] inits)> pending)
+            List<(int index, int segId, Value[] original, Expression[] inits)> pending)
         {
-            _gcTypeEmitterForReeval = gcTypeEmitter;
+            _gcTypes = gcTypeEmitter;
             _pendingElemReeval = pending;
         }
 
@@ -214,41 +218,34 @@ namespace Wacs.Transpiler.AOT
                 remappedMap[kv.Key] = ResolveMethod(kv.Value)!;
             _functionMethodMap = remappedMap;
 
-            // Remap GcTypeRegistry entries owned by this transpilation
-            // to the loaded assembly's runtime types — runtime helpers
-            // (ConvertStoreArray / ConvertStoreStruct) call
-            // Activator.CreateInstance against the registered Type and
-            // need a runtime, not a metadata-only, Type.
-            if (InitDataId >= 0)
-                GcTypeRegistry.RemapToLoadedTypes(InitDataId, _assembly);
-
             // Element segments whose initializers materialize GC objects
             // could not be evaluated at transpile time (the emitted CLR
             // class was metadata-only). With the loaded assembly online,
             // remap the GcTypeEmitter's emitted types and replay the
             // captured initializers.
-            if (_pendingElemReeval != null && _gcTypeEmitterForReeval != null
+            _gcTypes?.RemapEmittedToLoadedTypes(_assembly);
+            if (_pendingElemReeval != null && _gcTypes != null
                 && _pendingElemReeval.Count > 0)
             {
-                _gcTypeEmitterForReeval.RemapEmittedToLoadedTypes(_assembly);
-                foreach (var (segId, inits) in _pendingElemReeval)
+                foreach (var (index, segId, original, inits) in _pendingElemReeval)
                 {
                     var values = new Value[inits.Length];
                     for (int i = 0; i < inits.Length; i++)
                         values[i] = ModuleTranspiler.EvaluateElemExprForBake(
-                            inits[i], _gcTypeEmitterForReeval);
-                    ModuleInit.UpdateElemSegment(segId, values);
-                    var initData = InitRegistry.Get(InitDataId);
-                    int segmentIndex = segId - initData.ElemSegmentBaseId;
-                    if (initData.PassiveElementSegments.ContainsKey(segmentIndex))
-                        initData.PassiveElementSegments[segmentIndex] = values;
+                            inits[i], _gcTypes);
+                    ModuleInit.UpdateElemSegmentIfCurrent(segId, original, values);
+                    if (InitData!.PassiveElementSegments.ContainsKey(index))
+                        InitData.PassiveElementSegments[index] = values;
                 }
                 _pendingElemReeval = null;
-                _gcTypeEmitterForReeval = null;
             }
 
-            if (InitDataId >= 0 && _moduleClass != null)
-                InitRegistry.AssociateLoadedModule(_moduleClass, InitDataId);
+            if (InitData != null && _moduleClass != null)
+            {
+                InitDataId = InitRegistry.AssociateLoadedModule(_moduleClass, InitData, InitDataId);
+                _gcTypes?.RegisterTypes(InitDataId);
+            }
+            _gcTypes = null;
 
             _baked = true;
         }
@@ -290,6 +287,8 @@ namespace Wacs.Transpiler.AOT
         /// <param name="path">Output path (typically ending in <c>.dll</c>).</param>
         public void SaveAssembly(string path)
         {
+            if (PassiveElementSaveError != null)
+                throw new NotSupportedException(PassiveElementSaveError);
             Bake();
             // PAB stamps the saved DLL's corelib AssemblyRef as
             // `System.Private.CoreLib` (the runtime impl identity, not
@@ -513,7 +512,9 @@ namespace Wacs.Transpiler.AOT
             // emitted types so TranspilationResult.Bake can re-evaluate
             // post-Save+Load against the runtime types.
             int elemSegmentBaseId = -1;
-            var pendingElemReeval = new List<(int segId, Wacs.Core.Types.Expression[] inits)>();
+            var pendingElemReeval = new List<(int index, int segId, Value[] original, Expression[] inits)>();
+            var passiveElements = new Dictionary<int, Value[]>();
+            string? passiveElementSaveError = null;
             for (int e = 0; e < moduleInst.Repr.Elements.Length; e++)
             {
                 var elem = moduleInst.Repr.Elements[e];
@@ -523,11 +524,21 @@ namespace Wacs.Transpiler.AOT
                 {
                     var expr = elem.Initializers[i];
                     values[i] = EvaluateElemExpr(expr, gcTypeEmitter);
-                    if (HasGcConstructor(expr)) needsReeval = true;
+                    foreach (var instruction in expr.Instructions)
+                    {
+                        bool buildsArray = instruction is InstArrayNew or InstArrayNewDefault or InstArrayNewFixed;
+                        needsReeval |= buildsArray;
+                        if ((buildsArray || instruction is InstStructNew or InstStructNewDefault)
+                            && passiveElementSaveError == null && elem.Mode is Wacs.Core.Module.ElementMode.PassiveMode)
+                            passiveElementSaveError = $"Cannot persist passive element segment {e}: " +
+                                $"the saved initialization format cannot encode {instruction.Op.GetMnemonic()}.";
+                    }
                 }
                 int id = ModuleInit.RegisterElemSegment(values);
                 if (e == 0) elemSegmentBaseId = id;
-                if (needsReeval) pendingElemReeval.Add((id, elem.Initializers));
+                if (needsReeval) pendingElemReeval.Add((e, id, values, elem.Initializers));
+                if (elem.Mode is Wacs.Core.Module.ElementMode.PassiveMode && values.Length > 0)
+                    passiveElements.Add(e, values);
             }
 
             // === Pass 0c: Emit per-signature StandaloneContInvoker classes ===
@@ -592,14 +603,16 @@ namespace Wacs.Transpiler.AOT
                 elemSegmentBaseId >= 0 ? elemSegmentBaseId : 0,
                 allFunctionTypes, _options);
             // Populate initData BEFORE Generate(): the generator's
-            // EmitEmbeddedInitData takes a snapshot of InitRegistry.Get(id)
+            // EmitEmbeddedInitData takes a snapshot of the template
             // and writes it into the emitted byte[] resource. Anything we
             // mutate on the data object after Generate() runs won't make
             // it into the persisted .dll (in-process still works because
             // InitRegistry holds the live object, but cross-process sees
             // the pre-mutation snapshot). Ordering: prepare → populate all
             // fields → generate.
-            moduleClassGen.PrepareInitData();
+            moduleClassGen.PrepareInitData(passiveElements);
+            moduleClassGen.GcTypes = gcTypeEmitter;
+            gcTypeEmitter.RegisterTypes(moduleClassGen.InitDataId);
 
             // Resolve array element ValType for each GC global init so
             // array.new_default can seed Value[] slots with proper null refs
@@ -607,7 +620,7 @@ namespace Wacs.Transpiler.AOT
             // funcref at runtime, breaking call_indirect trap semantics).
             if (moduleClassGen.InitDataId >= 0)
             {
-                var idata = InitRegistry.Get(moduleClassGen.InitDataId);
+                var idata = moduleClassGen.InitData;
                 foreach (var gi in idata.GcGlobalInits)
                 {
                     if (!moduleInst.Types.Contains((TypeIdx)gi.TypeIndex)) continue;
@@ -622,7 +635,7 @@ namespace Wacs.Transpiler.AOT
             int initDataId = moduleClassGen.InitDataId;
             if (initDataId >= 0)
             {
-                var initData = InitRegistry.Get(initDataId);
+                var initData = moduleClassGen.InitData;
                 int importedFuncCount = moduleInst.Repr.ImportedFunctions.Count;
                 int localFuncCount = moduleInst.Repr.Funcs.Count;
                 int totalFuncs = importedFuncCount + localFuncCount;
@@ -671,13 +684,6 @@ namespace Wacs.Transpiler.AOT
                 }
             }
 
-            // Register emitted GC types for runtime initialization of GC globals
-            foreach (var (typeIdx, gcType) in gcTypeEmitter.EmittedTypes)
-            {
-                if (gcType.ClrType != null)
-                    GcTypeRegistry.Register(initDataId, typeIdx, gcType.ClrType);
-            }
-
             // NOW we can generate the Module ctor IL (which will snapshot
             // the fully-populated initData) and finalize the types.
             moduleClassGen.Generate();
@@ -713,6 +719,8 @@ namespace Wacs.Transpiler.AOT
             // runtime type to target; Bake replays them once the assembly
             // round-trips.
             result.SetPendingElemReeval(gcTypeEmitter, pendingElemReeval);
+            result.InitData = moduleClassGen.InitData;
+            result.PassiveElementSaveError = passiveElementSaveError;
             result.InitDataId = moduleClassGen.InitDataId;
             return result;
         }
@@ -886,23 +894,6 @@ namespace Wacs.Transpiler.AOT
             Wacs.Core.Types.Expression expr,
             GcTypeEmitter gcTypeEmitter)
             => EvaluateElemExpr(expr, gcTypeEmitter);
-
-        /// <summary>
-        /// Whether <paramref name="expr"/> contains any GC constructor
-        /// (<c>array.new</c>, <c>array.new_default</c>, <c>array.new_fixed</c>)
-        /// that needs the emitted CLR type to be runtime-instantiable.
-        /// </summary>
-        private static bool HasGcConstructor(Wacs.Core.Types.Expression expr)
-        {
-            foreach (var inst in expr.Instructions)
-            {
-                if (inst is Wacs.Core.Instructions.GC.InstArrayNew
-                    || inst is Wacs.Core.Instructions.GC.InstArrayNewDefault
-                    || inst is Wacs.Core.Instructions.GC.InstArrayNewFixed)
-                    return true;
-            }
-            return false;
-        }
 
         private static Value EvaluateElemExpr(
             Wacs.Core.Types.Expression expr,

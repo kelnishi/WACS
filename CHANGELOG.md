@@ -1,5 +1,22 @@
 # Changelog
 
+## WACS.Transpiler.Lib 0.13.0 — isolated initialization for saved modules
+
+Regenerate saved DLLs with the 0.13.0 transpiler and deploy them with
+`WACS.Transpiler.Lib` 0.13.0 or later. Each loaded module type owns its
+initialization template and GC type registrations. Independent modules can
+use overlapping producer IDs, and parallel constructors initialize their
+own memories. Dropping a passive data or element segment affects only the
+instance that dropped it. Previously generated DLLs keep their legacy
+initialization behavior.
+
+Explicit `AotLinked` rejects unsupported passive element initializers during
+transpilation. Supported `ref.null` entries retain their declared heap type.
+Standard emission supports in-process passive array initializers, but saving
+a module whose passive element initializers construct GC objects raises
+`NotSupportedException`. In-process instances can still share mutable GC
+objects referenced by a passive element template.
+
 ## WACS.ComponentModel.Parser 0.2.2 / Harness.Runtime 0.7.5 / Harness.Lib 0.27.2 / Async.SourceGen 0.4.25 — package READMEs
 
 NuGet listing tightening: the four newly-split public packages
