@@ -567,11 +567,24 @@ namespace Wacs.Transpiler.AOT
                 FunctionsTypeName = $"{_namespace}.{moduleName}.Functions"
             };
 
-            for (int i = 0; i < wasmFunctions.Count; i++)
+            var siblings = wasmFunctions.ToArray();
+            FunctionCodegen CreateGenerator(int i) => new FunctionCodegen(methodBuilders[i],
+                siblings[i], siblings, methodBuilders, importCount, gcTypeEmitter, allFunctionTypes,
+                _options, diagnostics, contInvokerEmitter.InvokerFields);
+
+            var module = moduleInst.Repr;
+            MemoryViewPlan?[]? plans = null;
+            if (_options.CacheMemoryViews && module.ImportedMems.Count == 0 && module.Memories.Count == 1
+                && !module.Memories[0].Limits.Shared && module.Memories[0].Limits.AddressType == AddrType.I32)
+                plans = MemoryViewPlan.Analyze(siblings, i => CreateGenerator(i).CanEmitBody, importCount);
+
+            for (int i = 0; i < siblings.Length; i++)
             {
-                var funcInst = wasmFunctions[i];
+                var funcInst = siblings[i];
                 var mb = methodBuilders[i];
-                var codegen = new FunctionCodegen(mb, funcInst, wasmFunctions.ToArray(), methodBuilders, importCount, gcTypeEmitter, allFunctionTypes, _options, diagnostics, contInvokerEmitter.InvokerFields);
+                var codegen = CreateGenerator(i);
+                codegen.MemoryViewPlan = plans?[i];
+                if (plans != null) plans[i] = null;
 
                 bool emitted = codegen.TryEmit();
 

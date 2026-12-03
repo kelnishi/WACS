@@ -1227,6 +1227,7 @@ namespace Wacs.Console.Verbs
             {
                 Simd = ParseSimdStrategy(opts.Simd),
                 EmitTailCallPrefix = !opts.NoTailCalls,
+                CacheMemoryViews = opts.CacheMemoryViews,
                 MaxFunctionSize = opts.MaxFnSize,
                 DataStorage = ParseDataStorage(opts.DataStorage),
                 // --harness / --wit-dir: pass the contract through so

@@ -717,6 +717,7 @@ namespace Wacs.Transpiler.Cli
             {
                 Simd = ParseSimd(opts.Simd),
                 EmitTailCallPrefix = !opts.NoTailCalls,
+                CacheMemoryViews = opts.CacheMemoryViews,
                 MaxFunctionSize = opts.MaxFunctionSize,
                 DataStorage = ParseDataStorage(opts.DataStorage),
                 GcTypeChecking = ParseGcChecking(opts.GcChecking),

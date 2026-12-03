@@ -104,6 +104,15 @@ namespace Wacs.Transpiler.AOT
         public EmissionTarget Emission { get; set; } = EmissionTarget.Auto;
 
         /// <summary>
+        /// Reuse a checked linear-memory view across scalar accesses in a module
+        /// with one defined, unshared wasm32 memory. Disabled by default.
+        /// Both settings check the full byte range of each access before touching memory.
+        /// The host must serialize external growth, disposal and rebinding with guest execution.
+        /// A synchronous host callback may grow or replace memory on its own thread.
+        /// </summary>
+        public bool CacheMemoryViews { get; set; }
+
+        /// <summary>
         /// Optional override for the generated assembly's logical name
         /// (i.e. the value of <c>Assembly.GetName().Name</c>). When null,
         /// <c>ModuleTranspiler</c> appends a process-unique <c>_&lt;N&gt;</c>

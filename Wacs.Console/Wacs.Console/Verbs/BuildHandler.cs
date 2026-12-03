@@ -457,6 +457,7 @@ namespace Wacs.Console.Verbs
             {
                 Simd = ParseSimd(opts.Simd),
                 EmitTailCallPrefix = !opts.NoTailCalls,
+                CacheMemoryViews = opts.CacheMemoryViews,
                 MaxFunctionSize = opts.MaxFnSize,
                 DataStorage = ParseDataStorage(opts.DataStorage),
                 GcTypeChecking = ParseGcChecking(opts.GcChecking),
