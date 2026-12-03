@@ -1,5 +1,14 @@
 # Changelog
 
+## WACS.Transpiler 0.3.2 / WACS.Cli 1.10.2 — bundle WACS.Transpiler.Lib 0.13.0
+
+Both tools bundle the transpiler, so a DLL they write is only as current as
+the bundled `WACS.Transpiler.Lib`. These releases bundle 0.13.0, which gives
+saved modules isolated initialization state (see below). DLLs that
+`wasm-transpile` or `wacs build` wrote with an earlier release keep the
+legacy behavior until they are regenerated. Neither tool's command surface
+changed.
+
 ## WACS.Transpiler.Lib 0.13.0 — isolated initialization for saved modules
 
 Regenerate saved DLLs with the 0.13.0 transpiler and deploy them with

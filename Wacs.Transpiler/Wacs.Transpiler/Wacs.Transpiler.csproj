@@ -16,7 +16,7 @@
              every invocation pointing at `wacs`. -->
         <PackageId>WACS.Transpiler</PackageId>
         <Title>WACS Transpiler (deprecated)</Title>
-        <Version>0.3.1</Version>
+        <Version>0.3.2</Version>
         <AssemblyVersion>0.3.1</AssemblyVersion>
         <Authors>Kelvin Nishikawa</Authors>
         <Copyright>(c) 2025 Kelvin Nishikawa</Copyright>
