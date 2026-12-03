@@ -10,30 +10,29 @@ using System;
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Threading.Tasks;
 using Wacs.Core;
 using Wacs.Core.Runtime;
+using Wacs.Core.Runtime.Types;
+using Wacs.Core.Text;
+using Wacs.Core.Types.Defs;
 using Wacs.Transpiler.AOT;
 using Xunit;
 
 namespace Wacs.Transpiler.Test
 {
+    // These tests deliberately reset process-wide registries to separate producer
+    // and consumer state. Other test classes may be transpiling at the same time.
+    [CollectionDefinition(nameof(CrossProcessLoadTests), DisableParallelization = true)]
+    public class CrossProcessLoadCollection { }
+
     /// <summary>
-    /// Phase 5 of the init-data codec work: end-to-end round-trip that proves
-    /// a saved <c>.dll</c> reconstructs its <see cref="ModuleInitData"/> from
-    /// the embedded codec bytes when loaded into a fresh process state — the
-    /// "cross-process" path the in-process transpile suite doesn't exercise.
-    ///
-    /// <para>Simulates a fresh process by wiping <see cref="InitRegistry"/>
-    /// and <see cref="ModuleInit"/> before loading the saved assembly. Under
-    /// those conditions, <see cref="InitializationHelper.InitializeFromEmbedded"/>
-    /// must fall through to the codec-decode branch and rebuild everything —
-    /// memories, data segments, globals, type hashes — from the embedded
-    /// resource. No InitRegistry fast path.</para>
-    ///
-    /// <para>Scope: self-contained wasm modules (no imports, no GC init
-    /// values, no try_table / tags). Modules with imports go through the
-    /// <c>TranspiledModuleLoader</c> API that lands in phase 5b.</para>
+    /// Round-trip self-contained modules through a separate AssemblyLoadContext.
+    /// Resetting the registries models independent producer and consumer processes.
+    /// Standard reconstructs its template from the codec blob and AotLinked
+    /// uses the initialization instructions in its generated constructor.
     /// </summary>
+    [Collection(nameof(CrossProcessLoadTests))]
     public class CrossProcessLoadTests : IDisposable
     {
         private readonly string _tempDir;
@@ -88,7 +87,7 @@ namespace Wacs.Transpiler.Test
         /// cross-process data-segment remap path specifically.
         /// Export "read" returns the byte at offset 0 as an i32.
         /// </summary>
-        private static byte[] BuildMemoryWasm()
+        private static byte[] BuildMemoryWasm(byte initialByte = 0x2A)
         {
             // (module
             //   (memory 1)
@@ -110,7 +109,7 @@ namespace Wacs.Transpiler.Test
                 //   no locals, i32.const 0, i32.load8_u align=0 offset=0, end
                 0x0A, 0x09, 0x01, 0x07, 0x00, 0x41, 0x00, 0x2D, 0x00, 0x00, 0x0B,
                 // Data section: 1 segment, memory 0, (i32.const 0), 1 byte 0x2A
-                0x0B, 0x07, 0x01, 0x00, 0x41, 0x00, 0x0B, 0x01, 0x2A,
+                0x0B, 0x07, 0x01, 0x00, 0x41, 0x00, 0x0B, 0x01, initialByte,
             };
         }
 
@@ -157,6 +156,251 @@ namespace Wacs.Transpiler.Test
 
             int b = (int)readMethod.Invoke(instance, Array.Empty<object>())!;
             Assert.Equal(0x2A, b);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void IndependentlySavedModulesUseTheirOwnInitializationData(bool reverse)
+        {
+            var firstPath = Path.Combine(_tempDir, "first.dll");
+            var secondPath = Path.Combine(_tempDir, "second.dll");
+            ResetTranspilerRegistries();
+            TranspileAndSave(BuildMemoryWasm(42), firstPath, "Wacs.Xp.First");
+            // Model separate producer processes that both assign module ID zero.
+            ResetTranspilerRegistries();
+            TranspileAndSave(BuildMemoryWasm(77), secondPath, "Wacs.Xp.Second");
+            ResetTranspilerRegistries();
+
+            var first = LoadIsolated(firstPath).GetType("Wacs.Xp.First.WasmModule.Module", true)!;
+            var second = LoadIsolated(secondPath).GetType("Wacs.Xp.Second.WasmModule.Module", true)!;
+            if (reverse)
+            {
+                Assert.Equal(77, InvokeRead(second));
+                Assert.Equal(42, InvokeRead(first));
+            }
+            else
+            {
+                Assert.Equal(42, InvokeRead(first));
+                Assert.Equal(77, InvokeRead(second));
+            }
+        }
+
+        [Fact]
+        public void ParallelSavedModuleConstructorsPreserveActiveData()
+        {
+            var path = Path.Combine(_tempDir, "parallel.dll");
+            TranspileAndSave(BuildMemoryWasm(), path, "Wacs.Xp.Parallel");
+            ResetTranspilerRegistries();
+
+            var module = LoadIsolated(path).GetType("Wacs.Xp.Parallel.WasmModule.Module", true)!;
+            Parallel.For(0, 1024, new ParallelOptions { MaxDegreeOfParallelism = 8 },
+                _ => Assert.Equal(42, InvokeRead(module)));
+        }
+
+        [Theory]
+        [InlineData(EmissionTarget.Standard)]
+        [InlineData(EmissionTarget.AotLinked)]
+        public void SavedModuleDropsOnlyItsOwnPassiveSegments(EmissionTarget emission)
+        {
+            var path = Path.Combine(_tempDir, "passive.dll");
+            var wasm = TextModuleParser.ParseWat(@"(module
+              (memory 1)
+              (table 1 funcref)
+              (data $payload ""A"")
+              (func $answer (result i32) i32.const 73)
+              (elem $entry func $answer)
+              (func (export ""read"") (result i32)
+                i32.const 0 i32.const 0 i32.const 1 memory.init $payload
+                i32.const 0 i32.load8_u)
+              (func (export ""from_table"") (result i32)
+                i32.const 0 i32.const 0 i32.const 1 table.init $entry
+                i32.const 0 call_indirect (result i32))
+              (func (export ""drop_segments"")
+                data.drop $payload
+                elem.drop $entry)
+              (func (export ""initialize_empty"")
+                i32.const 0 i32.const 0 i32.const 0 memory.init $payload
+                i32.const 0 i32.const 0 i32.const 0 table.init $entry))");
+            TranspileAndSaveModule(wasm, path, "Wacs.Xp.Passive", emission);
+            ResetTranspilerRegistries();
+
+            var type = LoadIsolated(path).GetType("Wacs.Xp.Passive.WasmModule.Module", true)!;
+            var first = Activator.CreateInstance(type)!;
+            var second = Activator.CreateInstance(type)!;
+            var read = type.GetMethod("read")!;
+            var fromTable = type.GetMethod("from_table")!;
+            Assert.Equal(65, (int)read.Invoke(first, null)!);
+            Assert.Equal(73, (int)fromTable.Invoke(first, null)!);
+
+            type.GetMethod("drop_segments")!.Invoke(first, null);
+            type.GetMethod("initialize_empty")!.Invoke(first, null);
+            Assert.IsType<TrapException>(Assert.Throws<TargetInvocationException>(() => read.Invoke(first, null)).InnerException);
+            Assert.IsType<TrapException>(Assert.Throws<TargetInvocationException>(() => fromTable.Invoke(first, null)).InnerException);
+            Assert.Equal(65, (int)read.Invoke(second, null)!);
+            Assert.Equal(73, (int)fromTable.Invoke(second, null)!);
+
+            var third = Activator.CreateInstance(type)!;
+            Assert.Equal(65, (int)read.Invoke(third, null)!);
+            Assert.Equal(73, (int)fromTable.Invoke(third, null)!);
+        }
+
+        private static int InvokeRead(Type module)
+            => (int)module.GetMethod("read")!.Invoke(Activator.CreateInstance(module), null)!;
+
+        [Fact]
+        public void PassiveI31IsRejectedByExplicitAotLinkedAndRoundTripsWithAuto()
+        {
+            var wasm = TextModuleParser.ParseWat(@"(module (table 1 i31ref)
+              (elem $e i31ref (ref.i31 (i32.const 7)))
+              (func (export ""read"") (result i32)
+                (table.init $e (i32.const 0) (i32.const 0) (i32.const 1))
+                (i31.get_s (table.get 0 (i32.const 0)))))");
+            var error = Assert.Throws<InvalidOperationException>(() =>
+                TranspileModule(wasm, "Wacs.Xp.I31Explicit", EmissionTarget.AotLinked));
+            Assert.Contains("passive element segment 0", error.Message);
+
+            var path = Path.Combine(_tempDir, "i31.dll");
+            TranspileAndSaveModule(wasm, path, "Wacs.Xp.I31Auto", EmissionTarget.Auto);
+            Assert.Equal(7, InvokeRead(LoadIsolated(path).GetType("Wacs.Xp.I31Auto.WasmModule.Module", true)!));
+        }
+
+        [Theory]
+        [InlineData("(array.new $a (i32.const 9) (i32.const 4))", 4)]
+        [InlineData("(array.new_default $a (i32.const 3))", 3)]
+        [InlineData("(array.new_fixed $a 2 (i32.const 4) (i32.const 5))", 2)]
+        public void PassiveArrayCanRunInProcessButCannotBeSavedAsNull(string initializer, int length)
+        {
+            var wasm = TextModuleParser.ParseWat($@"(module (type $a (array i32)) (table 1 (ref null $a))
+              (elem $e (ref null $a) {initializer})
+              (func (export ""read"") (result i32)
+                (table.init $e (i32.const 0) (i32.const 0) (i32.const 1))
+                (array.len (table.get 0 (i32.const 0)))))");
+            var result = TranspileModule(wasm, "Wacs.Xp.ArrayInit", EmissionTarget.Standard);
+            var path = Path.Combine(_tempDir, "array.dll");
+            var error = Assert.Throws<NotSupportedException>(() => result.SaveAssembly(path));
+            Assert.Contains("passive element segment 0", error.Message);
+            Assert.Contains("array.new", error.Message);
+            Assert.False(File.Exists(path));
+            Assert.Equal(length, InvokeRead(result.ModuleClass!));
+            Assert.Throws<NotSupportedException>(() => result.SaveAssembly(path));
+        }
+
+        [Theory]
+        [InlineData(EmissionTarget.Standard)]
+        [InlineData(EmissionTarget.AotLinked)]
+        public void SavedArrayNewDataUsesGcTypeFromEachLoadedAssembly(EmissionTarget emission)
+        {
+            var wasm = TextModuleParser.ParseWat(@"(module (type $a (array i32)) (data $d ""\2a\00\00\00"")
+              (func (export ""read"") (result i32)
+                (array.get $a (array.new_data $a $d (i32.const 0) (i32.const 1)) (i32.const 0))))");
+            var path = Path.Combine(_tempDir, "newdata.dll");
+            TranspileAndSaveModule(wasm, path, "Wacs.Xp.NewData", emission);
+
+            void CheckLoadedModule()
+            {
+                var assembly = LoadIsolated(path);
+                var type = assembly.GetType("Wacs.Xp.NewData.WasmModule.Module", true)!;
+                var instance = Activator.CreateInstance(type)!;
+                Assert.Equal(42, (int)type.GetMethod("read")!.Invoke(instance, null)!);
+                var ctx = (ThinContext)type.GetField("_ctx", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
+                Assert.Same(assembly.GetType("Wacs.Xp.NewData.WasmModule.WasmArray_0", true),
+                    GcTypeRegistry.Get(ctx.InitDataId, 0));
+            }
+
+            CheckLoadedModule();
+            ResetTranspilerRegistries();
+            GcTypeRegistry.Reset();
+            CheckLoadedModule();
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ResetBeforeBakeKeepsTheOriginalTemplate(bool reuseId)
+        {
+            ResetTranspilerRegistries();
+            using var a = new MemoryStream(BuildMemoryWasm(42));
+            var first = TranspileModule(BinaryModuleParser.ParseWasm(a), "Wacs.Xp.BeforeReset", EmissionTarget.Standard);
+            ResetTranspilerRegistries();
+
+            if (reuseId)
+            {
+                using var b = new MemoryStream(BuildMemoryWasm(77));
+                var second = TranspileModule(BinaryModuleParser.ParseWasm(b), "Wacs.Xp.AfterReset", EmissionTarget.Standard);
+                Assert.Equal(first.InitDataId, second.InitDataId);
+                Assert.Equal(77, InvokeRead(second.ModuleClass!));
+                Assert.Equal(42, InvokeRead(first.ModuleClass!));
+                Assert.NotEqual(first.InitDataId, second.InitDataId);
+                Assert.Equal(77, InvokeRead(second.ModuleClass!));
+            }
+            else
+                Assert.Equal(42, InvokeRead(first.ModuleClass!));
+        }
+
+        [Fact]
+        public void BakingAPassiveArrayAfterResetDoesNotOverwriteTheReusedSegment()
+        {
+            TranspilationResult Build(string ns, int length) => TranspileModule(TextModuleParser.ParseWat($@"(module
+              (type $a (array i32)) (table 1 (ref null $a))
+              (elem $e (ref null $a) (array.new_default $a (i32.const {length})))
+              (func (export ""read"") (result i32)
+                (table.init $e (i32.const 0) (i32.const 0) (i32.const 1))
+                (array.len (table.get 0 (i32.const 0)))))"), ns, EmissionTarget.Standard);
+
+            ResetTranspilerRegistries();
+            var first = Build("Wacs.Xp.OldArray", 2);
+            ResetTranspilerRegistries();
+            var second = Build("Wacs.Xp.NewArray", 5);
+            Assert.Equal(5, InvokeRead(second.ModuleClass!));
+            var current = ModuleInit.GetElemSegment(0);
+            Assert.NotNull(current);
+            Assert.Equal(2, InvokeRead(first.ModuleClass!));
+            Assert.Same(current, ModuleInit.GetElemSegment(0));
+            Assert.Equal(5, InvokeRead(second.ModuleClass!));
+        }
+
+        [Fact]
+        public void SavedModuleRegistersGcTypesBeforeInitializingGlobals()
+        {
+            var wasm = TextModuleParser.ParseWat(@"(module (type $a (array i32))
+              (global $g (ref $a) (array.new $a (i32.const 37) (i32.const 1)))
+              (func (export ""read"") (result i32) (array.get $a (global.get $g) (i32.const 0))))");
+            var path = Path.Combine(_tempDir, "gcglobal.dll");
+            TranspileAndSaveModule(wasm, path, "Wacs.Xp.GcGlobal", EmissionTarget.Standard);
+            ResetTranspilerRegistries();
+            GcTypeRegistry.Reset();
+            var type = LoadIsolated(path).GetType("Wacs.Xp.GcGlobal.WasmModule.Module", true)!;
+            Assert.Equal(37, InvokeRead(type));
+        }
+
+        [Theory]
+        [InlineData(EmissionTarget.Standard)]
+        [InlineData(EmissionTarget.AotLinked)]
+        [InlineData(EmissionTarget.Auto)]
+        public void PassiveNullRetainsItsOwnHeapType(EmissionTarget emission)
+        {
+            var wasm = TextModuleParser.ParseWat(@"(module (table 2 externref)
+              (elem $e externref (ref.null extern) (ref.null noextern))
+              (func (export ""init"")
+                (table.init $e (i32.const 0) (i32.const 0) (i32.const 2))))");
+            var path = Path.Combine(_tempDir, "nulls.dll");
+            TranspileAndSaveModule(wasm, path, "Wacs.Xp.Nulls", emission);
+            var type = LoadIsolated(path).GetType("Wacs.Xp.Nulls.WasmModule.Module", true)!;
+            var instance = Activator.CreateInstance(type)!;
+            type.GetMethod("init")!.Invoke(instance, null);
+            var ctx = (ThinContext)type.GetField("_ctx", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
+            Assert.Equal(ValType.ExternRef, ctx.Tables[0].Elements[0].Type);
+            Assert.Equal(ValType.NoExtern, ctx.Tables[0].Elements[1].Type);
+            Assert.True(ctx.Tables[0].Elements[0].IsNullRef);
+            Assert.True(ctx.Tables[0].Elements[1].IsNullRef);
+        }
+
+        private static void ResetTranspilerRegistries()
+        {
+            InitRegistry.Reset();
+            ModuleInit.Reset();
+            MultiReturnMethodRegistry.Reset();
         }
 
         [Fact]
@@ -354,9 +598,20 @@ namespace Wacs.Transpiler.Test
         private static void TranspileAndSaveWithEmission(byte[] wasmBytes,
             string dllPath, string @namespace, EmissionTarget emission)
         {
-            var runtime = new WasmRuntime();
             using var ms = new MemoryStream(wasmBytes);
-            var module = BinaryModuleParser.ParseWasm(ms);
+            TranspileAndSaveModule(BinaryModuleParser.ParseWasm(ms), dllPath, @namespace, emission);
+        }
+
+        private static void TranspileAndSaveModule(Wacs.Core.Module module,
+            string dllPath, string @namespace, EmissionTarget emission)
+        {
+            TranspileModule(module, @namespace, emission).SaveAssembly(dllPath);
+            Assert.True(File.Exists(dllPath), $"Expected {dllPath} after SaveAssembly");
+        }
+
+        private static TranspilationResult TranspileModule(Wacs.Core.Module module, string @namespace, EmissionTarget emission)
+        {
+            var runtime = new WasmRuntime();
             var moduleInst = runtime.InstantiateModule(module);
 
             // Pin emission explicitly — most tests exercise Standard's
@@ -364,9 +619,7 @@ namespace Wacs.Transpiler.Test
             // overrides via this overload.
             var transpiler = new ModuleTranspiler(@namespace,
                 new TranspilerOptions { Emission = emission });
-            var result = transpiler.Transpile(moduleInst, runtime, "WasmModule");
-            result.SaveAssembly(dllPath);
-            Assert.True(File.Exists(dllPath), $"Expected {dllPath} after SaveAssembly");
+            return transpiler.Transpile(moduleInst, runtime, "WasmModule");
         }
 
         /// <summary>

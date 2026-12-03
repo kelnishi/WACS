@@ -171,8 +171,8 @@ emissions at *transpile time* instead of letting them surface as
 Builds the `Module` class consumers see. Hot code paths:
 
 - **Constructor** (`AOT/ModuleClassGenerator.cs:EmitConstructor`)
-  - Standard emission: calls `InitializationHelper.InitializeFromEmbedded(span, initDataId)` against the RVA-mapped codec blob (see [Codec blob](#codec-blob-__wacsinitdata)).
-  - AotLinked emission: builds `ThinContext` from inlined IL constants — no codec, no registry roundtrip. See [Emission targets](#emission-targets).
+  - Standard emission resolves the loaded module type's initialization template and creates the context from it. See [Codec blob](#codec-blob-__wacsinitdata).
+  - AotLinked emission builds `ThinContext` from inlined IL constants and uses the loaded type's runtime ID for dispatch and GC types. See [Emission targets](#emission-targets).
 - **Export methods** (`EmitExportMethods`) — one per `IExports` method, body forwards to the corresponding `Functions` static method with `_ctx` prepended.
 - **Memory properties** (`EmitMemoryProperties`) — exposes `Memory[i]` as `byte[]` getters so component-mode code (`ComponentExportsEmit`) can blit canonical-ABI strings/arrays.
 
@@ -302,21 +302,18 @@ ctor needs) is serialized via `InitDataCodec.Encode` and stashed as RVA on
 `__WACSInit.Data`. The Module ctor IL:
 
 ```il
+ldtoken     <Module>
 ldtoken     <__WACSInit.Data>
 call        ReadOnlySpan<byte> RuntimeHelpers::CreateSpan<byte>(RuntimeFieldHandle)
-ldc.i4      _initDataId
-call        ThinContext InitializationHelper::InitializeFromEmbedded(ReadOnlySpan<byte>, int)
+call        int32 InitRegistry::GetEmbeddedModuleId(RuntimeTypeHandle, ReadOnlySpan<byte>)
+// Modules with GC types register their own CLR type tokens under this ID.
+call        ThinContext InitializationHelper::Initialize(int32)
 ```
 
-`InitializeFromEmbedded` has two paths:
-
-- **In-process** (transpile-and-load in same process): `InitRegistry`
-  contains the entry; skip the codec entirely. The pinned span is never
-  touched.
-- **Cross-process** (saved `.dll` loaded fresh): `InitRegistry` is empty;
-  call `InitDataCodec.Decode(ReadOnlySpan<byte>)` which uses
-  `UnmanagedMemoryStream` over the pinned span — no allocation, no copy
-  (true zero-copy from PE pages to `ModuleInitData`).
+`Bake()` associates its loaded CLR type with the original template. The
+first constructor of a separately loaded type decodes the embedded span
+and registers a template for that type. Later constructors reuse it,
+including when independently produced DLLs used the same producer ID.
 
 Pre-migration the same blob lived in the user-string heap (`#US`) as a
 base64 string literal decoded on cctor. That cost ~2.67× disk
@@ -341,17 +338,19 @@ Pipeline:
 1. During `Transpile`, `ModuleInit.RegisterElemSegment` is called eagerly
    with placeholder `Value(ValType.Any)` for any segment whose initializer
    contains `array.new`/`array.new_default`/`array.new_fixed`.
-2. The (segId, initializers[]) pairs land on
-   `TranspilationResult._pendingElemReeval`.
+2. The result retains the initializer expressions, original segment slots
+   and initialization template until bake.
 3. `Bake()` calls `gcTypeEmitter.RemapEmittedToLoadedTypes(loadedAssembly)`
    — replaces every `EmittedTypes[idx].ClrType` with the runtime-loaded
    equivalent.
-4. Re-runs `EvaluateElemExprForBake` against each captured initializer and
-   calls `ModuleInit.UpdateElemSegment` to overwrite the placeholder.
+4. `Bake()` re-evaluates the initializers against the loaded types and
+   updates its template. It updates a legacy registry slot only while the
+   slot still belongs to this transpilation.
 
-Same pattern via `GcTypeRegistry.RemapToLoadedTypes` for the runtime
-helpers (`ConvertStoreArray`, `ConvertStoreStruct`) that consume the
-registry post-Bake.
+In-process instances share GC objects held in the passive element template.
+`SaveAssembly` rejects passive GC object constructors because the codec
+cannot persist their initializers. A saved DLL with other GC operations,
+such as `array.new_data`, registers its own loaded CLR types.
 
 ### Emission targets
 
@@ -364,14 +363,11 @@ registry post-Bake.
   for promoted modules — the codec stack
   (`InitDataCodec.Decode`, `BinaryReader`, `InitializeFromData`)
   never JITs and never runs.
-- **`Standard`** — Module ctor calls
-  `InitializationHelper.InitializeFromEmbedded` against the RVA-mapped
-  codec blob. Cross-process safe; works for any module shape. The
-  codec machinery (`InitDataCodec`, `InitRegistry`, `ModuleInit`)
-  ships in the consumer's binary.
+- **`Standard`** — the constructor resolves the initialization template
+  for its loaded type. Saved modules use the RVA-mapped codec blob.
 - **`AotLinked`** — Module ctor builds `ThinContext` directly from
-  inlined IL constants. No `__WACSInit` holder, no codec call, no
-  registry dependency. NativeAOT consumers can dead-strip the codec
+  inlined IL constants. It resolves a module ID for dispatch and GC
+  registration. NativeAOT consumers can dead-strip the codec
   machinery from the final native binary. Throws at transpile time
   via `AssertAotLinkedFeasible` if the module shape requires the
   codec stack — use `Auto` for the "AotLinked when feasible,
@@ -380,7 +376,7 @@ registry post-Bake.
 The `AotLinkedSavedDllOmitsCodecHolderType` test
 (`Wacs.Transpiler.Test/AotLinkedEmissionTests.cs`) is the trim-evidence
 assertion: confirms the saved AotLinked `.dll` references neither the
-`__WACSInit` holder type nor `InitializeFromEmbedded`.
+`__WACSInit` holder type nor `GetEmbeddedModuleId`.
 
 #### Auto promotion envelope
 
@@ -442,22 +438,15 @@ The AotLinked ctor body, in order (see
    `FuncTypeSuperHashes`, `TypeHashes`, `TypeIsFunc` as IL-baked
    constant arrays (consumed by `call_indirect` subtype checks +
    `ref.test`/`ref.cast`).
-6. **`EmitActiveSegmentDrops`** — `ModuleInit.DropDataSegment` /
-   `DropElemSegment` for each active segment (WASM 3.0 §4.5.4
-   step 16).
-7. **`EmitSegmentBaseIds`** — stamp `ctx.DataSegmentBaseId` /
-   `ElemSegmentBaseId` from transpile-time constants.
-8. **`EmitInitDataIdStamp`** — `ctx.InitDataId = _initDataId`. Keys
-   into `MultiReturnMethodRegistry` (call_indirect dispatch for
-   multi-result funcs) and `GcTypeRegistry` (runtime GC type
-   lookups).
-9. **`EmitPassiveDataSegmentRegistrations`** — for each passive
-   data segment, `ModuleInit.RegisterDataSegmentAt(absoluteId,
-   span.ToArray())` so cross-process `memory.init` resolves.
-10. **`EmitPassiveElementSegmentRegistrations`** — same recipe for
-    element segments, encoded as `int[]` (`-1` = null, `>=0` =
-    funcIdx).
-11. **`EmitTagsArray`** — `ctx.Tags = new TagInstance[totalTags]`
+6. **`UseInstanceSegments`** selects module-local segment indices.
+   Active and declarative segments start dropped.
+7. **`EmitInitDataIdStamp`** stores the loaded type's runtime ID in
+   `ctx.InitDataId` for multi-result dispatch and GC type lookups.
+8. **`EmitPassiveDataSegmentRegistrations`** populates this context's
+   passive data from the RVA fields.
+9. **`EmitPassiveElementSegmentRegistrations`** populates its passive
+   elements with function indices and individually typed null references.
+10. **`EmitTagsArray`** — `ctx.Tags = new TagInstance[totalTags]`
     with one fresh `TagInstance(null)` per local tag (identity-
     based equality only).
 
@@ -532,8 +521,8 @@ through every call. Fields:
   standalone runs.
 - `HostBundle` — direct-linked imports' typed bundle source.
 - `Resources` — slot for component-resource handle tables.
-- `InitDataId` — the transpile-time `InitRegistry` key for in-process fast
-  paths.
+- `InitDataId` identifies the loaded module's initialization data, GC types
+  and multi-result dispatch shims in this process.
 
 Every transpiled function takes `ThinContext` as its first parameter.
 Functions that need cross-module state (call_indirect to imported
