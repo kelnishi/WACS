@@ -68,6 +68,9 @@ namespace Wacs.Transpiler.AOT
         private StackAnalysis _stackAnalysis = null!;
         private InstructionInfo? _currentInfo; // precomputed info for current instruction
         private CilValidator _cilValidator = null!;
+        internal bool CanEmitBody => CanEmitAllInstructions(_funcInst.Body.Instructions);
+        internal MemoryViewPlan? MemoryViewPlan { get; set; }
+        private MemoryViewEmitter? _memoryView;
 
         // Nesting depth of CLR exception blocks (BeginExceptionBlock). Branches
         // whose target lies outside the current try-region must emit Leave
@@ -155,7 +158,7 @@ namespace Wacs.Transpiler.AOT
         public bool TryEmit()
         {
             // First pass: check if we can handle every instruction (recursive)
-            if (!CanEmitAllInstructions(_funcInst.Body.Instructions))
+            if (!CanEmitBody)
             {
                 // Debug: find first failing instruction
                 FindFirstUnsupported(_funcInst.Body.Instructions);
@@ -211,6 +214,10 @@ namespace Wacs.Transpiler.AOT
             // TryEnsureSufficientExecutionStack() is a cheap SP-vs-limit compare
             // that returns false when stack space is running low.
             EmitStackGuard(_il);
+            // VariableEmitter addresses WASM locals by ordinal. Scratch locals
+            // must follow the WASM locals and their argument shadows.
+            if (MemoryViewPlan != null)
+                _memoryView = new MemoryViewEmitter(_il, MemoryViewPlan);
 
             // The function body is an implicit block — br 0 at function level
             // targets the function return. Push a function-level block.
@@ -584,7 +591,8 @@ namespace Wacs.Transpiler.AOT
             // Memory operations
             if (MemoryEmitter.CanEmit(op))
             {
-                MemoryEmitter.Emit(il, inst, op);
+                if (_memoryView == null || !_memoryView.TryEmit(inst))
+                    MemoryEmitter.Emit(il, inst, op);
                 TrackMemoryStackEffect(op);
                 return;
             }

@@ -64,6 +64,9 @@ namespace Wacs.Console.Verbs
             + "inspecting the scaffolded csproj / Program.cs.")]
         public bool KeepTemp { get; set; }
 
+        [Option("cache-memory-views", HelpText = "Reuse scalar views of a single unshared wasm32 memory. Serialize external growth, rebinding and disposal with guest execution.")]
+        public bool CacheMemoryViews { get; set; }
+
         [Option("aot-linked", HelpText =
             "Use the AotLinked transpiler emission target (skip the codec "
             + "wrapper for ~50 KB binary-size reduction). Currently only "

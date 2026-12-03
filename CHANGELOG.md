@@ -1,5 +1,13 @@
 # Changelog
 
+## WACS.Transpiler.Lib 0.14.0 / WACS.Cli 1.11.0 / WACS.Transpiler 0.4.0
+
+Enable `TranspilerOptions.CacheMemoryViews` or pass `--cache-memory-views`
+to reuse the base and length for scalar accesses to one defined, unshared
+wasm32 memory. Each access still checks its full width. The option defaults
+to off. Regenerate saved modules to enable the optimization and deploy
+them with `WACS.Transpiler.Lib` 0.14.0 or later.
+
 ## WACS.Transpiler 0.3.2 / WACS.Cli 1.10.2 — bundle WACS.Transpiler.Lib 0.13.0
 
 Both tools bundle the transpiler, so a DLL they write is only as current as

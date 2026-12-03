@@ -224,6 +224,9 @@ namespace Wacs.Console.Verbs
             + "(--engine transpiler only).")]
         public bool NoTailCalls { get; set; }
 
+        [Option("cache-memory-views", HelpText = "Reuse scalar views of a single unshared wasm32 memory. Serialize external growth, rebinding and disposal with guest execution.")]
+        public bool CacheMemoryViews { get; set; }
+
         [Option("max-fn-size", Default = 0, HelpText =
             "Skip transpilation of functions larger than N "
             + "instructions (--engine transpiler only). 0 = unlimited.")]
