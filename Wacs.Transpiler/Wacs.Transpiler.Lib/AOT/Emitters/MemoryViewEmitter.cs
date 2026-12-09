@@ -14,16 +14,19 @@ namespace Wacs.Transpiler.AOT.Emitters
     internal sealed class MemoryViewEmitter
     {
         private static readonly MethodInfo Capture = typeof(MemoryViewHelpers).GetMethod(nameof(MemoryViewHelpers.Capture))!;
+        private static readonly MethodInfo Verify = typeof(MemoryViewHelpers).GetMethod(nameof(MemoryViewHelpers.Verify))!;
         private static readonly MethodInfo Address = typeof(MemoryViewHelpers).GetMethod(nameof(MemoryViewHelpers.Address))!;
         private static readonly MethodInfo KeepAlive = typeof(GC).GetMethod(nameof(GC.KeepAlive))!;
         private readonly ILGenerator _il;
         private readonly MemoryViewPlan _plan;
+        private readonly bool _verify;
         private readonly LocalBuilder _base, _length, _owner;
 
-        internal MemoryViewEmitter(ILGenerator il, MemoryViewPlan plan)
+        internal MemoryViewEmitter(ILGenerator il, MemoryViewPlan plan, bool verify)
         {
             _il = il;
             _plan = plan;
+            _verify = verify;
             _base = il.DeclareLocal(typeof(byte).MakeByRefType());
             _length = il.DeclareLocal(typeof(nuint));
             _owner = il.DeclareLocal(typeof(MemoryInstance));
@@ -109,6 +112,15 @@ namespace Wacs.Transpiler.AOT.Emitters
         private void EmitAddress(long offset, int width)
         {
             // The wasm32 address is already on the evaluation stack.
+            if (_verify)
+            {
+                _il.Emit(OpCodes.Ldarg_0);
+                _il.Emit(OpCodes.Ldloc, _owner);
+                _il.Emit(OpCodes.Ldloc, _base);
+                _il.Emit(OpCodes.Ldloc, _length);
+                _il.Emit(OpCodes.Call, Verify);
+            }
+
             _il.Emit(OpCodes.Ldloc, _base);
             _il.Emit(OpCodes.Ldloc, _length);
             _il.Emit(OpCodes.Ldc_I4, unchecked((int)offset));
@@ -141,6 +153,14 @@ namespace Wacs.Transpiler.AOT.Emitters
             return ref MemoryMarshal.GetArrayDataReference(data);
         }
 
+        /// <summary>Test-only check emitted before a cached access. Never dereferences the cached base.</summary>
+        public static void Verify(ThinContext ctx, MemoryInstance owner, ref byte start, nuint length)
+        {
+            ref byte current = ref Capture(ctx, out var currentOwner, out var currentLength);
+            if (!ReferenceEquals(owner, currentOwner) || !Unsafe.AreSame(ref start, ref current) || length != currentLength)
+                throw new StaleMemoryViewException();
+        }
+
         /// <summary>Check the entire scalar access before returning an interior reference.</summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static ref byte Address(int address, ref byte start, nuint length, uint offset, int width)
@@ -153,5 +173,10 @@ namespace Wacs.Transpiler.AOT.Emitters
 
         // Let the JIT recognize that this call never returns when it considers inlining.
         private static void ThrowOutOfBounds() => throw new TrapException("out of bounds memory access");
+    }
+
+    internal sealed class StaleMemoryViewException : InvalidOperationException
+    {
+        internal StaleMemoryViewException() : base("Cached linear-memory view no longer matches memory 0.") { }
     }
 }

@@ -41,6 +41,13 @@ namespace Wacs.Console.Verbs
     {
         public static int Execute(RunOptions opts)
         {
+            try { opts.ParsedMemoryViews = BuildHandler.ParseMemoryViews(opts.MemoryViews); }
+            catch (ArgumentException ex)
+            {
+                System.Console.Error.WriteLine("error: " + ex.Message);
+                return 1;
+            }
+
             // --trace-imports flips the static TranspilerDiagnostics
             // toggle for the lifetime of this run. Emits stderr
             // when direct-link emit rejects a binding (with the
@@ -1227,7 +1234,7 @@ namespace Wacs.Console.Verbs
             {
                 Simd = ParseSimdStrategy(opts.Simd),
                 EmitTailCallPrefix = !opts.NoTailCalls,
-                CacheMemoryViews = opts.CacheMemoryViews,
+                MemoryViews = opts.ParsedMemoryViews,
                 MaxFunctionSize = opts.MaxFnSize,
                 DataStorage = ParseDataStorage(opts.DataStorage),
                 // --harness / --wit-dir: pass the contract through so

@@ -574,7 +574,7 @@ namespace Wacs.Transpiler.AOT
 
             var module = moduleInst.Repr;
             MemoryViewPlan?[]? plans = null;
-            if (_options.CacheMemoryViews && module.ImportedMems.Count == 0 && module.Memories.Count == 1
+            if (_options.MemoryViews == MemoryViewMode.Cached && module.ImportedMems.Count == 0 && module.Memories.Count == 1
                 && !module.Memories[0].Limits.Shared && module.Memories[0].Limits.AddressType == AddrType.I32)
                 plans = MemoryViewPlan.Analyze(siblings, i => CreateGenerator(i).CanEmitBody, importCount);
 

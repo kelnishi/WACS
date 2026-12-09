@@ -123,8 +123,8 @@ of each C struct in linear memory. The default scalar helpers look up the
 memory instance and select its managed or native backing for every load and
 store. The cache lets those accesses share one lookup while the backing is valid.
 
-Set `TranspilerOptions.CacheMemoryViews = true` or pass `--cache-memory-views`
-when transpiling. The default is `false`. The cache applies to scalar loads and
+Set `TranspilerOptions.MemoryViews` to `MemoryViewMode.Cached` or pass `--memory-views cached`
+when transpiling. The default is `MemoryViewMode.Off` (`--memory-views off`). The cache applies to scalar loads and
 stores in modules with one defined, unshared wasm32 memory. With either setting,
 an access that crosses the end of linear memory traps before reading or writing any bytes.
 The host must serialize external memory growth, rebinding and disposal with guest

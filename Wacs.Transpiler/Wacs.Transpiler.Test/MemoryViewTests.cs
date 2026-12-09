@@ -1,28 +1,33 @@
 // Licensed under the Apache License, Version 2.0. See LICENSE in the project root.
 using System;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using Wacs.Core;
 using Wacs.Core.Runtime;
 using Wacs.Core.Runtime.Types;
 using Wacs.Core.Text;
 using Wacs.Core.Types;
 using Wacs.Transpiler.AOT;
+using Wacs.Transpiler.AOT.Emitters;
 using Xunit;
 
 namespace Wacs.Transpiler.Test
 {
     public class MemoryViewTests
     {
-        private static TranspilationResult Compile(string wat, bool? enabled = true, Action<WasmRuntime>? configure = null)
+        private static TranspilationResult Compile(string wat, MemoryViewMode? mode = MemoryViewMode.Cached,
+            Action<WasmRuntime>? configure = null, bool verify = false)
         {
             var runtime = new WasmRuntime();
             runtime.BindHostFunction<Action>(("host", "change"), () => { });
             configure?.Invoke(runtime);
             var module = runtime.InstantiateModule(TextModuleParser.ParseWat(wat));
-            var options = new TranspilerOptions { Emission = EmissionTarget.Standard };
-            if (enabled is bool cacheMemoryViews)
-                options.CacheMemoryViews = cacheMemoryViews;
+            var options = new TranspilerOptions { Emission = EmissionTarget.Standard, VerifyMemoryViews = verify };
+            if (mode.HasValue)
+                options.MemoryViews = mode.Value;
             var result = new ModuleTranspiler("Views", options).Transpile(module, runtime);
             Assert.Equal(0, result.FallbackCount);
             return result;
@@ -52,9 +57,11 @@ namespace Wacs.Transpiler.Test
         }
 
         [Theory]
-        [InlineData(MemoryStorageMode.ManagedArray)]
-        [InlineData(MemoryStorageMode.NativePointer)]
-        public void ReentrantHostCanGrowAndRebindAcrossLoopBackedge(MemoryStorageMode mode)
+        [InlineData(MemoryStorageMode.ManagedArray, false)]
+        [InlineData(MemoryStorageMode.ManagedArray, true)]
+        [InlineData(MemoryStorageMode.NativePointer, false)]
+        [InlineData(MemoryStorageMode.NativePointer, true)]
+        public void ReentrantHostCanGrowAndRebindAcrossLoopBackedge(MemoryStorageMode mode, bool verify)
         {
             var result = Compile(@"(module (import ""host"" ""change"" (func $change)) (memory 1 4)
                 (func $grow i32.const 1 memory.grow drop)
@@ -67,7 +74,7 @@ namespace Wacs.Transpiler.Test
                         local.get $i i32.eqz
                         (if (then call $middle))
                         local.get $i i32.const 1 i32.add local.tee $i i32.const 2 i32.lt_u br_if $again)
-                    local.get $value))");
+                    local.get $value))", verify: verify);
             using var original = new MemoryInstance(new MemoryType(1, 4), mode);
             using var replacement = new MemoryInstance(new MemoryType(1, 4), mode);
             replacement.AsSpan(0, 1)[0] = 77;
@@ -78,6 +85,43 @@ namespace Wacs.Transpiler.Test
             ctx.ImportDelegates[0] = (Action)(() => { grow(ctx); ctx.Memories[0] = replacement; });
             Assert.Equal(77, test(ctx));
             Assert.Equal(2, original.Size);
+        }
+
+        [Theory]
+        [InlineData(MemoryViewMode.Off, true)]
+        [InlineData(MemoryViewMode.Cached, false)]
+        [InlineData(MemoryViewMode.Cached, true)]
+        public void OnlyVerifiedCachedModulesReferenceTheVerifier(MemoryViewMode mode, bool verify)
+        {
+            var result = Compile(@"(module (memory 1) (func (result i32)
+                i32.const 0 i32.const 7 i32.store i32.const 0 i32.load))", mode, verify: verify);
+            var path = Path.GetTempFileName();
+            try
+            {
+                result.SaveAssembly(path);
+                using var pe = new PEReader(File.OpenRead(path));
+                var md = pe.GetMetadataReader();
+                bool referencesVerifier = md.MemberReferences.Select(md.GetMemberReference).Any(m =>
+                    md.StringComparer.Equals(m.Name, nameof(MemoryViewHelpers.Verify)) &&
+                    m.Parent.Kind == HandleKind.TypeReference &&
+                    md.StringComparer.Equals(md.GetTypeReference((TypeReferenceHandle)m.Parent).Name, nameof(MemoryViewHelpers)));
+                Assert.Equal(mode == MemoryViewMode.Cached && verify, referencesVerifier);
+            }
+            finally { File.Delete(path); }
+        }
+
+        [Fact]
+        public void VerifierRejectsAStaleOwnerBaseOrLengthIndependently()
+        {
+            using var memory = new MemoryInstance(new MemoryType(1, 1));
+            using var other = new MemoryInstance(new MemoryType(1, 1));
+            var ctx = new ThinContext(new[] { memory });
+            ref byte start = ref MemoryViewHelpers.Capture(ctx, out var owner, out var length);
+            MemoryViewHelpers.Verify(ctx, owner, ref start, length);
+
+            Assert.Throws<StaleMemoryViewException>(() => MemoryViewHelpers.Verify(ctx, other, ref memory.Data[0], length));
+            Assert.Throws<StaleMemoryViewException>(() => MemoryViewHelpers.Verify(ctx, owner, ref other.Data[0], length));
+            Assert.Throws<StaleMemoryViewException>(() => MemoryViewHelpers.Verify(ctx, owner, ref memory.Data[0], length - 1));
         }
 
         [Fact]
@@ -126,11 +170,11 @@ namespace Wacs.Transpiler.Test
         }
 
         [Theory]
-        [InlineData(MemoryStorageMode.ManagedArray, false)]
-        [InlineData(MemoryStorageMode.ManagedArray, true)]
-        [InlineData(MemoryStorageMode.NativePointer, false)]
-        [InlineData(MemoryStorageMode.NativePointer, true)]
-        public void ScalarAccessChecksTheFullWidthBeforeReadingOrWriting(MemoryStorageMode mode, bool cacheMemoryViews)
+        [InlineData(MemoryStorageMode.ManagedArray, MemoryViewMode.Off)]
+        [InlineData(MemoryStorageMode.ManagedArray, MemoryViewMode.Cached)]
+        [InlineData(MemoryStorageMode.NativePointer, MemoryViewMode.Off)]
+        [InlineData(MemoryStorageMode.NativePointer, MemoryViewMode.Cached)]
+        public void ScalarAccessChecksTheFullWidthBeforeReadingOrWriting(MemoryStorageMode mode, MemoryViewMode views)
         {
             var result = Compile(@"(module (memory 1 1)
                 (func (param i32 i64)
@@ -138,13 +182,13 @@ namespace Wacs.Transpiler.Test
                     local.get 0 local.get 1 i64.store offset=1)
                 (func (param i32) (result i64)
                     i32.const 0 i32.load drop
-                    local.get 0 i64.load offset=1))", cacheMemoryViews);
+                    local.get 0 i64.load offset=1))", views);
             using var mem = new MemoryInstance(new MemoryType(1, 1), mode);
             var ctx = new ThinContext(new[] { mem });
             var store = result.Methods[0].CreateDelegate<Action<ThinContext, int, long>>();
             var load = result.Methods[1].CreateDelegate<Func<ThinContext, int, long>>();
-            Assert.Equal(cacheMemoryViews, UsesView(store.Method));
-            Assert.Equal(cacheMemoryViews, UsesView(load.Method));
+            Assert.Equal(views == MemoryViewMode.Cached, UsesView(store.Method));
+            Assert.Equal(views == MemoryViewMode.Cached, UsesView(load.Method));
 
             // The instructions add a static offset of one to the supplied address.
             int lastValidBase = (int)mem.ByteLength - sizeof(long) - 1;
@@ -196,13 +240,13 @@ namespace Wacs.Transpiler.Test
         }
 
         [Theory]
-        [InlineData("(memory 1 2 shared)", true)]
-        [InlineData("(memory 1) (memory 1)", true)]
-        [InlineData("(memory 1)", false)]
+        [InlineData("(memory 1 2 shared)", MemoryViewMode.Cached)]
+        [InlineData("(memory 1) (memory 1)", MemoryViewMode.Cached)]
+        [InlineData("(memory 1)", MemoryViewMode.Off)]
         [InlineData("(memory 1)", null)]
-        public void SharedMultiMemoryAndDefaultUseNormalHelpers(string memory, bool? enabled)
+        public void SharedMultiMemoryAndDefaultUseNormalHelpers(string memory, MemoryViewMode? mode)
         {
-            var result = Compile($"(module {memory} (func (result i32) i32.const 0 i32.load drop i32.const 4 i32.load))", enabled);
+            var result = Compile($"(module {memory} (func (result i32) i32.const 0 i32.load drop i32.const 4 i32.load))", mode);
             Assert.False(UsesView(result.Methods[0]));
         }
 

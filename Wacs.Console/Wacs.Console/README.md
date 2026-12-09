@@ -230,7 +230,7 @@ wacs run app.wasm --bind ./MyGameHost.dll
 | `--switch` | off | Source-generated switch runtime (interpreter only). |
 | `--simd` | scalar | `--engine transpiler` SIMD strategy: interpreter \| scalar \| intrinsics. |
 | `--no-tail-calls` | off | `--engine transpiler` only. |
-| `--cache-memory-views` | off | Avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. Requires `--engine transpiler`. |
+| `--memory-views <mode>` | `off` | `off` or `cached`. Cached views avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. Requires `--engine transpiler`. |
 | `--max-fn-size <N>` | 0 | `--engine transpiler` only. Skip large fns. |
 | `--data-storage` | compressed | `--engine transpiler` only: compressed \| raw \| static. |
 | `--no-validate` | off | Skip module validation after parse. |
@@ -295,7 +295,7 @@ wacs build app.wasm -o app.dll \
 | `--main-class <name>` | `Program` | Generated Program class name. |
 | `--simd` | scalar | `interpreter \| scalar \| intrinsics`. |
 | `--no-tail-calls` | off | Disable CIL `tail.` prefix. |
-| `--cache-memory-views` | off | Avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. |
+| `--memory-views <mode>` | `off` | `off` or `cached`. Cached views avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. |
 | `--max-fn-size <N>` | 0 | Skip transpilation of large functions. |
 | `--data-storage` | compressed | `compressed \| raw \| static`. |
 | `--gc-checking <flags>` | None | Extra GC type-check layers. |
@@ -374,7 +374,7 @@ wacs aot fib.wasm --aot-linked -o fib
 | `--entry-point <export>` | `_start` | WASM export the emitted `Program.Main` invokes (scalar args only). |
 | `--namespace <name>` | `WacsAot` | Root namespace for generated types in the transpiled .dll. |
 | `--simd` | `scalar` | `interpreter \| scalar \| intrinsics`. |
-| `--cache-memory-views` | off | Avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. |
+| `--memory-views <mode>` | `off` | `off` or `cached`. Cached views avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. |
 | `--aot-linked` | off | Use the `EmissionTarget.AotLinked` emission target — skips the codec wrapper for a smaller binary. Covers memory / data / globals / tables / element segments. |
 | `--wasi` | off | Bake `WACS.WASI.Preview1` bindings into the produced binary. |
 | `--wasip2` | off | Component-mode counterpart to `--wasi` — direct-links `wasi:*` imports against `WACS.WASI.Preview2 + .DependencyInjection`. See [`docs/COMPONENT_CHAINING.md`](../../docs/COMPONENT_CHAINING.md). |

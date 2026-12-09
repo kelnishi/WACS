@@ -23,6 +23,7 @@ using Wacs.Core.Runtime.Types;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
 using Wacs.Transpiler.AOT;
+using Wacs.Transpiler.AOT.Emitters;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -96,7 +97,11 @@ namespace Wacs.Transpiler.Test
         [Theory]
         [ClassData(typeof(TranspilerTestDefinitions))]
         public void RunWastAotTranspiledWithMemoryViews(WastJson file) =>
-            RunSpecFile(file, new TranspilerOptions { CacheMemoryViews = true });
+            RunSpecFile(file, new TranspilerOptions
+            {
+                MemoryViews = MemoryViewMode.Cached,
+                VerifyMemoryViews = true,
+            });
 
         private void RunSpecFile(WastJson file, TranspilerOptions? options)
         {
@@ -383,7 +388,7 @@ namespace Wacs.Transpiler.Test
                 }
                 wrapper.Instantiate(importsProxy);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex.GetBaseException() is not StaleMemoryViewException)
             {
                 return (null, $"instantiation failed: {ex.GetType().Name}: {ex.Message}");
             }
@@ -538,7 +543,7 @@ namespace Wacs.Transpiler.Test
                     break;
                 case ActionCommand:
                     try { wrapper.InvokeExport(invokeAction.Field, invokeAction.Args.Select(a => a.AsValue).ToArray()); }
-                    catch { }
+                    catch (Exception ex) when (ex.GetBaseException() is not StaleMemoryViewException) { }
                     break;
             }
         }

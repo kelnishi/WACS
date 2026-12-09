@@ -44,6 +44,16 @@ namespace Wacs.Transpiler.AOT
         HardwareIntrinsics,
     }
 
+    /// <summary>How scalar loads and stores access linear memory.</summary>
+    public enum MemoryViewMode
+    {
+        /// <summary>Look up the memory backing for each access.</summary>
+        Off,
+
+        /// <summary>Reuse the backing across accesses that cannot grow or replace memory.</summary>
+        Cached,
+    }
+
     /// <summary>
     /// Configuration options for the AOT transpiler.
     /// Flows through ModuleTranspiler → FunctionCodegen → Emitters.
@@ -110,7 +120,10 @@ namespace Wacs.Transpiler.AOT
         /// The host must serialize external growth, disposal and rebinding with guest execution.
         /// A synchronous host callback may grow or replace memory on its own thread.
         /// </summary>
-        public bool CacheMemoryViews { get; set; }
+        public MemoryViewMode MemoryViews { get; set; } = MemoryViewMode.Off;
+
+        // Test instrumentation: emit a backing-identity check at every cached access.
+        internal bool VerifyMemoryViews { get; set; }
 
         /// <summary>
         /// Optional override for the generated assembly's logical name

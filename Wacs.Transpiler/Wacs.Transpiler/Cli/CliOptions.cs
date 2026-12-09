@@ -58,8 +58,10 @@ namespace Wacs.Transpiler.Cli
         [Option("no-tail-calls", HelpText = "Disable emission of the CIL `tail.` prefix for return_call* ops.")]
         public bool NoTailCalls { get; set; }
 
-        [Option("cache-memory-views", HelpText = "Reuse scalar views of a single unshared wasm32 memory. Serialize external growth, rebinding and disposal with guest execution.")]
-        public bool CacheMemoryViews { get; set; }
+        [Option("memory-views", Default = "off", HelpText =
+            "Scalar memory access: off | cached. For cached views, serialize external growth, "
+            + "rebinding and disposal with guest execution.")]
+        public string MemoryViews { get; set; } = "off";
 
         [Option("max-fn-size", Default = 0,
             HelpText = "Maximum function body size (in instructions) to attempt transpilation. 0 = unlimited.")]

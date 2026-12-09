@@ -457,7 +457,7 @@ namespace Wacs.Console.Verbs
             {
                 Simd = ParseSimd(opts.Simd),
                 EmitTailCallPrefix = !opts.NoTailCalls,
-                CacheMemoryViews = opts.CacheMemoryViews,
+                MemoryViews = ParseMemoryViews(opts.MemoryViews),
                 MaxFunctionSize = opts.MaxFnSize,
                 DataStorage = ParseDataStorage(opts.DataStorage),
                 GcTypeChecking = ParseGcChecking(opts.GcChecking),
@@ -562,6 +562,13 @@ namespace Wacs.Console.Verbs
                     + timer.ElapsedMilliseconds + "ms)");
             }
         }
+
+        internal static MemoryViewMode ParseMemoryViews(string s) => s.ToLowerInvariant() switch
+        {
+            "off" => MemoryViewMode.Off,
+            "cached" => MemoryViewMode.Cached,
+            _ => throw new ArgumentException($"unknown --memory-views value '{s}'; expected off | cached"),
+        };
 
         private static SimdStrategy ParseSimd(string s) => s.ToLowerInvariant() switch
         {

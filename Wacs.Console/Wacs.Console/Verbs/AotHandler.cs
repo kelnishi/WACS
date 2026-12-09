@@ -73,7 +73,7 @@ namespace Wacs.Console.Verbs
                     Namespace = opts.Namespace,
                     ModuleName = "Module",
                     Simd = opts.Simd,
-                    CacheMemoryViews = opts.CacheMemoryViews,
+                    MemoryViews = opts.MemoryViews,
                     EmitMain = useEmitMain,
                     EntryPoint = opts.EntryPoint,
                     MainClass = "Program",
