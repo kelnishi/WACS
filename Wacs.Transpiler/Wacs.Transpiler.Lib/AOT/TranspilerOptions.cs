@@ -122,6 +122,15 @@ namespace Wacs.Transpiler.AOT
         /// </summary>
         public MemoryViewMode MemoryViews { get; set; } = MemoryViewMode.Off;
 
+        /// <summary>
+        /// Custom lowering for the address computation of cached scalar accesses.
+        /// Takes effect only with <see cref="MemoryViewMode.Cached"/> on an eligible
+        /// module; the transpiler reports a warning when it ignores the strategy.
+        /// Null selects <see cref="CheckedMemoryViewStrategy"/>.
+        /// See <see cref="IMemoryViewStrategy"/> for the safety contract.
+        /// </summary>
+        public IMemoryViewStrategy? MemoryViewStrategy { get; set; }
+
         // Test instrumentation: emit a backing-identity check at every cached access.
         internal bool VerifyMemoryViews { get; set; }
 

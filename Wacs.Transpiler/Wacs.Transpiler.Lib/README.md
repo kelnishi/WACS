@@ -140,6 +140,41 @@ On Windows x64 with .NET 11 and managed memory, caching increased CoreMark
 throughput by a factor of 2.93 with the JIT and 3.63 with NativeAOT
 (medians of three runs per configuration).
 
+### Custom address lowering
+
+An embedder that trusts its guest code can replace the bounds check of each
+cached access, or wrap it with tracing or watchpoints, without forking the
+transpiler. Set `TranspilerOptions.MemoryViewStrategy` to an `IMemoryViewStrategy`
+together with `MemoryViewMode.Cached`. The option has no CLI flag.
+
+| Member | Role |
+|---|---|
+| `EmitAddress(MemoryViewAccess)` | Emits CIL that turns the wasm32 address on the stack into a `ref byte`. `MemoryViewAccess` carries the offset, width and direction, and loads the context, owner, base and length. |
+| `ShouldEmit(accessCount, captureCount)` | Selects the functions that use cached views. The default requires at least one reused capture. |
+| `AnnotateAssembly(AssemblyBuilder)` | Adds assembly metadata when at least one function uses the strategy. |
+
+`CheckedMemoryViewStrategy.Instance` is the default lowering, and a strategy can
+delegate to it. The transpiler keeps the invalidation analysis, the capture, the
+width-specific load or store and the `GC.KeepAlive` on the owning memory.
+
+A strategy reaches only cached accesses. Functions that `ShouldEmit` declines,
+functions that fall back to the interpreter, and every access in an ineligible
+module keep the checked helpers. `TranspilationResult.Diagnostics` carries a
+warning when the strategy is ignored, and an info line with its coverage.
+
+An attribute type from the strategy's own assembly becomes a load-time
+dependency of the saved DLL. Annotate with a BCL type such as
+`AssemblyMetadataAttribute` instead.
+
+Removing the bounds check gives up WebAssembly trap semantics, so it suits
+trusted code only. With `ManagedArray` storage, an out-of-range reference
+points into other objects and can corrupt the GC heap. With `NativePointer`
+storage, it is an access violation, which .NET does not surface as a catchable
+exception, so the process ends. For the same reason, guard pages cannot replace
+the bounds check with a trap. An unchecked lowering also depends on the
+invalidation analysis being exact. The checked strategy would turn a stale view
+into a trap, while an unchecked one reads or writes freed memory.
+
 ## Mixed-mode + cold-start
 
 Transpilation is opportunistic: any function the transpiler declines (e.g., very large

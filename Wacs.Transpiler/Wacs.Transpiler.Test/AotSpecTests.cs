@@ -103,6 +103,18 @@ namespace Wacs.Transpiler.Test
                 VerifyMemoryViews = true,
             });
 
+        // Runs the verifier through the public strategy seam, and widens the plan
+        // to every function with a scalar access.
+        [Theory]
+        [ClassData(typeof(TranspilerTestDefinitions))]
+        public void RunWastAotTranspiledWithMemoryViewStrategy(WastJson file) =>
+            RunSpecFile(file, new TranspilerOptions
+            {
+                MemoryViews = MemoryViewMode.Cached,
+                MemoryViewStrategy = new PassThroughMemoryViewStrategy(),
+                VerifyMemoryViews = true,
+            });
+
         private void RunSpecFile(WastJson file, TranspilerOptions? options)
         {
             if (IsKnownFailing(file))
