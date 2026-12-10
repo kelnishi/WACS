@@ -7,6 +7,7 @@
 
 using System.Collections.Generic;
 using CommandLine;
+using Wacs.Transpiler.AOT;
 
 namespace Wacs.Console.Verbs
 {
@@ -223,6 +224,12 @@ namespace Wacs.Console.Verbs
             "Disable CIL `tail.` prefix for return_call* ops "
             + "(--engine transpiler only).")]
         public bool NoTailCalls { get; set; }
+
+        [Option("memory-views", Default = "off", HelpText =
+            "Scalar memory access: off | cached. For cached views, serialize external growth, "
+            + "rebinding and disposal with guest execution.")]
+        public string MemoryViews { get; set; } = "off";
+        internal MemoryViewMode ParsedMemoryViews { get; set; }
 
         [Option("max-fn-size", Default = 0, HelpText =
             "Skip transpilation of functions larger than N "

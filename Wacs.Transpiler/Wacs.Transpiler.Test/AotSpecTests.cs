@@ -23,6 +23,7 @@ using Wacs.Core.Runtime.Types;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
 using Wacs.Transpiler.AOT;
+using Wacs.Transpiler.AOT.Emitters;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -91,7 +92,18 @@ namespace Wacs.Transpiler.Test
 
         [Theory]
         [ClassData(typeof(TranspilerTestDefinitions))]
-        public void RunWastAotTranspiled(WastJson file)
+        public void RunWastAotTranspiled(WastJson file) => RunSpecFile(file, null);
+
+        [Theory]
+        [ClassData(typeof(TranspilerTestDefinitions))]
+        public void RunWastAotTranspiledWithMemoryViews(WastJson file) =>
+            RunSpecFile(file, new TranspilerOptions
+            {
+                MemoryViews = MemoryViewMode.Cached,
+                VerifyMemoryViews = true,
+            });
+
+        private void RunSpecFile(WastJson file, TranspilerOptions? options)
         {
             if (IsKnownFailing(file))
             {
@@ -150,7 +162,7 @@ namespace Wacs.Transpiler.Test
                         skipReason = null;
 
                         var (wrapper, reason) = TranspileAndLink(
-                            linker, runtime, mc.Name ?? "", wrappers);
+                            linker, runtime, mc.Name ?? "", wrappers, options);
                         if (wrapper != null)
                         {
                             currentWrapper = wrapper;
@@ -198,7 +210,7 @@ namespace Wacs.Transpiler.Test
                             continue;
                         }
                         var (wrapper, reason) = TranspileAndLink(
-                            linker, runtime, mic.Instance ?? "", wrappers);
+                            linker, runtime, mic.Instance ?? "", wrappers, options);
                         if (wrapper != null)
                         {
                             currentWrapper = wrapper;
@@ -336,7 +348,7 @@ namespace Wacs.Transpiler.Test
         /// </summary>
         private (TranspiledModuleWrapper?, string?) TranspileAndLink(
             ModuleLinker linker, WasmRuntime runtime, string moduleName,
-            Dictionary<string, TranspiledModuleWrapper> wrappers)
+            Dictionary<string, TranspiledModuleWrapper> wrappers, TranspilerOptions? options)
         {
             ModuleInstance moduleInst;
             try
@@ -347,7 +359,7 @@ namespace Wacs.Transpiler.Test
             }
             catch { return (null, "module not found"); }
 
-            var transpiler = new ModuleTranspiler();
+            var transpiler = new ModuleTranspiler(options: options);
             TranspilationResult result;
             try { result = transpiler.Transpile(moduleInst, runtime); }
             catch (Exception ex)
@@ -376,7 +388,7 @@ namespace Wacs.Transpiler.Test
                 }
                 wrapper.Instantiate(importsProxy);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex.GetBaseException() is not StaleMemoryViewException)
             {
                 return (null, $"instantiation failed: {ex.GetType().Name}: {ex.Message}");
             }
@@ -531,7 +543,7 @@ namespace Wacs.Transpiler.Test
                     break;
                 case ActionCommand:
                     try { wrapper.InvokeExport(invokeAction.Field, invokeAction.Args.Select(a => a.AsValue).ToArray()); }
-                    catch { }
+                    catch (Exception ex) when (ex.GetBaseException() is not StaleMemoryViewException) { }
                     break;
             }
         }

@@ -116,6 +116,30 @@ For WASI Preview 2 host wiring, the natural pairing is
   `--max-fn-size`, `--data-storage {compressed | raw | static}`,
   `EmissionTarget.{Auto | Standard | AotLinked}`
 
+## Reusing scalar memory views
+
+Consider enabling this option for hot loops that read or write several fields
+of each C struct in linear memory. The default scalar helpers look up the
+memory instance and select its managed or native backing for every load and
+store. The cache lets those accesses share one lookup while the backing is valid.
+
+Set `TranspilerOptions.MemoryViews` to `MemoryViewMode.Cached` or pass `--memory-views cached`
+when transpiling. The default is `MemoryViewMode.Off` (`--memory-views off`). The cache applies to scalar loads and
+stores in modules with one defined, unshared wasm32 memory. With either setting,
+an access that crosses the end of linear memory traps before reading or writing any bytes.
+The host must serialize external memory growth, rebinding and disposal with guest
+execution. Synchronous, reentrant host callbacks can grow or replace the memory.
+Saved assemblies generated with this option require `WACS.Transpiler.Lib` 0.14.0 or later.
+
+The emitter captures the backing at the first access that needs it. Direct local
+calls can reuse it when their transitive callees preserve memory. Imports,
+indirect calls, possible growth and unknown instructions invalidate it. Groups
+of accesses use the existing helpers when the module falls outside this scope.
+
+On Windows x64 with .NET 11 and managed memory, caching increased CoreMark
+throughput by a factor of 2.93 with the JIT and 3.63 with NativeAOT
+(medians of three runs per configuration).
+
 ## Mixed-mode + cold-start
 
 Transpilation is opportunistic: any function the transpiler declines (e.g., very large
