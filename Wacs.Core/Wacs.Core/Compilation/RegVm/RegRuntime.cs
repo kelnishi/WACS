@@ -54,7 +54,13 @@ namespace Wacs.Core.Compilation.RegVm
         public readonly RegFunction?[] Funcs;
 
         public readonly GlobalInstance[] Globals;
-        public readonly TableInstance[] Tables;
+
+        /// <summary>
+        /// Number of tables. Table instances are looked up in the store on each
+        /// indirect call instead of being cached here: the store replaces a table's
+        /// instance when a write inside an instantiation transaction commits.
+        /// </summary>
+        public readonly int TableCount;
         public readonly MemoryInstance? Memory;
 
         /// <summary>
@@ -84,9 +90,7 @@ namespace Wacs.Core.Compilation.RegVm
             for (int i = 0; i < Globals.Length; i++)
                 Globals[i] = store[instance.GlobalAddrs[(GlobalIdx)i]];
 
-            Tables = new TableInstance[instance.TableAddrs.Count];
-            for (int i = 0; i < Tables.Length; i++)
-                Tables[i] = store[instance.TableAddrs[(TableIdx)i]];
+            TableCount = instance.TableAddrs.Count;
 
             MemoryEligible = true;
             if (instance.MemAddrs.Count > 0)
@@ -368,7 +372,7 @@ namespace Wacs.Core.Compilation.RegVm
         {
             var mod = fn.Mod;
             var types = mod.Instance.Types;
-            var tab = mod.Tables[(int)(imm >> 32)];
+            var tab = th.Ctx.Store[mod.Instance.TableAddrs[(TableIdx)(uint)(imm >> 32)]];
             if (idx >= (uint)tab.Elements.Count)
                 throw new TrapException($"call_indirect: undefined element ({idx} >= {tab.Elements.Count})");
 

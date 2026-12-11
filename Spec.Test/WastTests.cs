@@ -140,5 +140,55 @@ namespace Spec.Test
                 }
             }
         }
+
+        /// <summary>
+        /// Spec tests with the register interpreter on, dispatching through its
+        /// switch loop. Functions the register compiler leaves alone run on the
+        /// switch runtime, so this also exercises calls between the two.
+        /// </summary>
+        [Theory]
+        [ClassData(typeof(WastJsonTestData))]
+        public void RunWastOnRegister(WastJson.WastJson file)
+            => RunOnRegister(file, RegisterDispatch.Switch);
+
+        /// <summary>
+        /// Spec tests with the register interpreter dispatching through its
+        /// tail-threaded handlers.
+        /// </summary>
+        [Theory]
+        [ClassData(typeof(WastJsonTestData))]
+        public void RunWastOnRegisterTail(WastJson.WastJson file)
+            => RunOnRegister(file, RegisterDispatch.TailThreaded);
+
+        private void RunOnRegister(WastJson.WastJson file, RegisterDispatch dispatch)
+        {
+            _output.WriteLine($"Running test:{file.TestName}");
+            SpecTestEnv env = new SpecTestEnv();
+            WasmRuntime runtime = new();
+            env.BindToRuntime(runtime);
+
+            runtime.SuperInstruction = false;
+            runtime.UseRegisterInterpreter = true;
+            runtime.RegisterDispatch = dispatch;
+            runtime.TraceExecution = file.TraceExecution;
+
+            Module? module = null;
+            foreach (var command in file.Commands)
+            {
+                try
+                {
+                    _output.WriteLine($"    {command}");
+                    var warnings = command.RunTest(file, ref runtime, ref module);
+                    foreach (var error in warnings)
+                    {
+                        _output.WriteLine($"Warning: {error}");
+                    }
+                }
+                catch (TestException exc)
+                {
+                    Assert.Fail(exc.Message);
+                }
+            }
+        }
     }
 }

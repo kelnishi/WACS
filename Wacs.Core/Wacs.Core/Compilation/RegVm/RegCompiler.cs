@@ -230,7 +230,7 @@ namespace Wacs.Core.Compilation.RegVm
                     case OpCode.CallIndirect:
                     {
                         if (!(inst is InstCallIndirect ci)) return false;
-                        if ((uint)ci.TableIndex >= (uint)mod.Tables.Length) return false;
+                        if ((uint)ci.TableIndex >= (uint)mod.TableCount) return false;
                         if (!NumericSignature(types[(TypeIdx)ci.TypeIndex].Expansion as FunctionType)) return false;
                         break;
                     }
