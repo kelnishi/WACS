@@ -40,6 +40,12 @@ namespace Wacs.Core.Runtime.Types
 
         public readonly TypesSpace Types;
 
+        /// <summary>
+        /// Per-module tables the register interpreter resolves once (functions,
+        /// globals, memory 0, tables). Built on the first register compile.
+        /// </summary>
+        internal Wacs.Core.Compilation.RegVm.RegModule? RegModule;
+
         public ModuleInstance(Module module)
         {
             Types = new TypesSpace(module);

@@ -309,6 +309,9 @@ namespace Wacs.Compilation
             // the OpStack after pushing args — ControlHandlers.InvokeWasm pops params
             // before Run is entered, so the initial base is just _stackCount.
             sb.AppendLine("            int _frameBase = _stackCount;");
+            // Depth of the shared call stack at entry. A run nested inside another
+            // (register code calling back into switch code) owns only the frames above it.
+            sb.AppendLine("            int _baseDepth = ctx._switchCallStack.Count;");
             sb.AppendLine();
             // Mutable per-frame state. All of these are updated on Call (to point at
             // callee) and on Return/pc-end (to point back at caller).
@@ -331,7 +334,7 @@ namespace Wacs.Compilation
             // int.MaxValue), either pop a frame or return if we're at the entry frame.
             sb.AppendLine("                        if (_pc >= code.Length)");
             sb.AppendLine("                        {");
-            sb.AppendLine("                            if (ctx._switchCallStack.Count == 0)");
+            sb.AppendLine("                            if (ctx._switchCallStack.Count == _baseDepth)");
             sb.AppendLine("                            {");
             sb.AppendLine("                                _opStack.Count = _stackCount;");
             sb.AppendLine("                                return;");
@@ -409,7 +412,7 @@ namespace Wacs.Compilation
             sb.AppendLine("                            _stackCount = _opStack.Count;");
             sb.AppendLine("                            goto __resume;");
             sb.AppendLine("                        }");
-            sb.AppendLine("                        if (ctx._switchCallStack.Count == 0)");
+            sb.AppendLine("                        if (ctx._switchCallStack.Count == _baseDepth)");
             sb.AppendLine("                            throw;");
             // Unwind one frame: discard callee's state, take on caller's.
             sb.AppendLine("                        var __popped = ctx._switchCallStack.Pop();");
@@ -648,6 +651,12 @@ namespace Wacs.Compilation
             // Strict eager compilation: WasmRuntime.Instantiate walks the call graph and
             // pre-compiles every reachable FunctionInstance, so this field is guaranteed
             // non-null on the switch-runtime path. The field read is a single ldfld.
+            // A callee with register code runs on the register interpreter. The call
+            // nests one native frame, so the callee's own calls stay off this loop.
+            string regHook =
+                "var __rf = wasmFunc.RegCompiled; " +
+                "if (__rf != null) { Wacs.Core.Compilation.RegVm.RegRuntime.Invoke(ctx, __rf); " +
+                "_stackCount = _opStack.Count; continue; }";
             string compileIfNeeded =
                 "var __compiled = wasmFunc.SwitchCompiled;";
 
@@ -659,7 +668,7 @@ namespace Wacs.Compilation
             sb.Append(indent).AppendLine("    var __target = ctx.Store[ctx.Frame.Module.FuncAddrs[(Wacs.Core.Types.FuncIdx)funcIdx]];");
             sb.Append(indent).AppendLine("    if (__target is Wacs.Core.Runtime.Types.FunctionInstance wasmFunc)");
             sb.Append(indent).AppendLine("    {");
-            sb.Append(indent).AppendLine($"        {compileIfNeeded}");
+            sb.Append(indent).AppendLine($"        {regHook} {compileIfNeeded}");
             sb.Append(indent).AppendLine($"        {rentAndPopArgs}");
             sb.Append(indent).AppendLine($"        {rentFrame}");
             sb.Append(indent).AppendLine($"        {depthCheck}");
@@ -692,7 +701,7 @@ namespace Wacs.Compilation
             sb.Append(indent).AppendLine("        throw new Wacs.Core.Runtime.Types.TrapException(\"call_indirect: indirect call type mismatch\");");
             sb.Append(indent).AppendLine("    if (__funcInst is Wacs.Core.Runtime.Types.FunctionInstance wasmFunc)");
             sb.Append(indent).AppendLine("    {");
-            sb.Append(indent).AppendLine($"        {compileIfNeeded}");
+            sb.Append(indent).AppendLine($"        {regHook} {compileIfNeeded}");
             sb.Append(indent).AppendLine($"        {rentAndPopArgs}");
             sb.Append(indent).AppendLine($"        {rentFrame}");
             sb.Append(indent).AppendLine($"        {depthCheck}");
@@ -718,7 +727,7 @@ namespace Wacs.Compilation
             sb.Append(indent).AppendLine("        throw new Wacs.Core.Runtime.Types.TrapException(\"call_ref: type mismatch\");");
             sb.Append(indent).AppendLine("    if (__funcInst is Wacs.Core.Runtime.Types.FunctionInstance wasmFunc)");
             sb.Append(indent).AppendLine("    {");
-            sb.Append(indent).AppendLine($"        {compileIfNeeded}");
+            sb.Append(indent).AppendLine($"        {regHook} {compileIfNeeded}");
             sb.Append(indent).AppendLine($"        {rentAndPopArgs}");
             sb.Append(indent).AppendLine($"        {rentFrame}");
             sb.Append(indent).AppendLine($"        {depthCheck}");

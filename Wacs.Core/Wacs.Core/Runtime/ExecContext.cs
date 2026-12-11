@@ -215,6 +215,12 @@ namespace Wacs.Core.Runtime
         internal System.Collections.Generic.Stack<Compilation.SwitchCallFrame> _switchCallStack;
 
         /// <summary>
+        /// Register file and frame stack of the register interpreter, allocated on the
+        /// first register-compiled call made through this context.
+        /// </summary>
+        internal Compilation.RegVm.RegThread? _regThread;
+
+        /// <summary>
         /// Legacy constructor — builds a fresh <see cref="SharedRuntimeState"/> from
         /// the given store/attributes. Used by callers that haven't been migrated to
         /// hold a SharedRuntimeState directly.

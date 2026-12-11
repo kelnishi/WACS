@@ -104,6 +104,16 @@ namespace Wacs.Core.Runtime.Types
         internal Wacs.Core.Compilation.CompiledFunction? SwitchCompiled;
 
         /// <summary>
+        /// Register-interpreter form of this function, or null when the function has
+        /// not been compiled for it or uses an instruction the register interpreter
+        /// leaves to the switch runtime. <see cref="RegCompileState"/> tells the two apart.
+        /// </summary>
+        internal Wacs.Core.Compilation.RegVm.RegFunction? RegCompiled;
+
+        /// <summary>0 = not attempted, 1 = compiled, 2 = left to the switch runtime.</summary>
+        internal byte RegCompileState;
+
+        /// <summary>
         /// Sets Body and precomputes labels
         /// </summary>
         /// <param name="body"></param>

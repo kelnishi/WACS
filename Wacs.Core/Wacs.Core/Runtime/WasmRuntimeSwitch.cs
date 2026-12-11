@@ -31,6 +31,32 @@ namespace Wacs.Core.Runtime
         public bool UseSwitchRuntime = false;
 
         /// <summary>
+        /// Run eligible functions on the register interpreter, a tier above the switch
+        /// runtime: stack code is lowered to three-address register code with fused
+        /// immediates, destinations and compare-branches. Turning it on also turns on
+        /// <see cref="UseSwitchRuntime"/>, which runs every function the register
+        /// compiler leaves alone. Set before instantiating modules.
+        /// </summary>
+        public bool UseRegisterInterpreter
+        {
+            get => ExecContext.Attributes.UseRegisterInterpreter;
+            set
+            {
+                ExecContext.Attributes.UseRegisterInterpreter = value;
+                if (value) UseSwitchRuntime = true;
+            }
+        }
+
+        /// <summary>
+        /// Dispatch technique of the register interpreter. See <see cref="Wacs.Core.Runtime.RegisterDispatch"/>.
+        /// </summary>
+        public RegisterDispatch RegisterDispatch
+        {
+            get => ExecContext.Attributes.RegisterDispatch;
+            set => ExecContext.Attributes.RegisterDispatch = value;
+        }
+
+        /// <summary>
         /// Switch-runtime invocation path. Mirrors the polymorphic flow's surface
         /// (push scalars, invoke, pop scalars) but skips gas metering, async handling,
         /// and CollectStats — none of those are wired on the switch runtime yet.

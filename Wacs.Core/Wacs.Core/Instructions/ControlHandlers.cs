@@ -270,8 +270,20 @@ namespace Wacs.Core.Instructions
         /// </summary>
         internal static void InvokeWasm(ExecContext ctx, FunctionInstance func)
         {
+            if (ctx.Attributes.UseRegisterInterpreter)
+            {
+                var reg = Wacs.Core.Compilation.RegVm.RegRuntime.EnsureCompiled(ctx, func);
+                if (reg != null)
+                {
+                    Wacs.Core.Compilation.RegVm.RegRuntime.Invoke(ctx, reg);
+                    return;
+                }
+            }
+
             var savedFrame = ctx.Frame;
             int savedPcBefore = ctx.SwitchPcBefore;
+            // Frames below this depth belong to an enclosing run.
+            int savedDepth = ctx._switchCallStack.Count;
 
             // ---- Compile on demand --------------------------------------------------
             var compiled = func.SwitchCompiled;
@@ -318,7 +330,7 @@ namespace Wacs.Core.Instructions
                 // the CALLEE's rented locals (CalleeRentedLocals); at this moment
                 // ctx.Frame is the callee (we switched to it on push), so we return it
                 // here and walk back up to the caller.
-                while (ctx._switchCallStack.Count > 0)
+                while (ctx._switchCallStack.Count > savedDepth)
                 {
                     var popped = ctx._switchCallStack.Pop();
                     ArrayPool<Value>.Shared.Return(popped.CalleeRentedLocals, clearArray: true);
