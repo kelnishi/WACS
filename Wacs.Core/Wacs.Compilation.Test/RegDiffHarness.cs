@@ -88,11 +88,23 @@ namespace Wacs.Compilation.Test
         /// Returns the recorded line.
         /// </summary>
         public string Call(string module, string export, params object[] args)
+            => Call(module, export, false, args);
+
+        /// <summary>
+        /// As <see cref="Call(string,string,object[])"/>, recording a NaN result as "nan" without
+        /// its bits. For an arithmetic operation with two NaN operands, WebAssembly allows the
+        /// sign and payload of either operand in the result, and which one the machine
+        /// instruction keeps depends on the processor and on the operand order the JIT picks.
+        /// </summary>
+        public string CallNanOpen(string module, string export, params object[] args)
+            => Call(module, export, true, args);
+
+        private string Call(string module, string export, bool nanOpen, object[] args)
         {
             string line;
             try
             {
-                line = Format(Invoke(module, export, args));
+                line = Format(Invoke(module, export, args), nanOpen);
             }
             catch (Exception e)
             {
@@ -132,19 +144,21 @@ namespace Wacs.Compilation.Test
             Assert.Equal(compiled, fn.RegCompiled != null);
         }
 
-        public static string Format(Value[] values)
+        public static string Format(Value[] values, bool nanOpen = false)
         {
             var sb = new StringBuilder("[");
             for (int i = 0; i < values.Length; i++)
             {
                 if (i > 0) sb.Append(' ');
-                sb.Append(Format(values[i]));
+                sb.Append(Format(values[i], nanOpen));
             }
             return sb.Append(']').ToString();
         }
 
-        public static string Format(Value v)
+        public static string Format(Value v, bool nanOpen = false)
         {
+            if (nanOpen && v.Type == ValType.F32 && float.IsNaN(v.Data.Float32)) return "f32:nan";
+            if (nanOpen && v.Type == ValType.F64 && double.IsNaN(v.Data.Float64)) return "f64:nan";
             if (v.Type == ValType.I32) return $"i32:{v.Data.Int32}";
             if (v.Type == ValType.I64) return $"i64:{v.Data.Int64}";
             // A NaN result is recorded with its quiet bit set. WebAssembly leaves the bits of a

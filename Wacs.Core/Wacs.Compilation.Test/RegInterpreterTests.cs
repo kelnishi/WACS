@@ -2068,6 +2068,19 @@ namespace Wacs.Compilation.Test
             Assert.Contains("i32_shl_kk(33) = [i32:-16]", log);
         }
 
+        /// <summary>
+        /// Calls a binary float export. The bits of the result are compared across engines
+        /// unless both operands are NaN and the operation is arithmetic, where they are open.
+        /// </summary>
+        private static void BinaryFloat(DiffEnv env, string t, string op, object x, object y)
+        {
+            bool bothNaN = IsNaN(x) && IsNaN(y);
+            if (bothNaN && op != "copysign") env.CallNanOpen(t, "b_" + op, x, y);
+            else env.Call(t, "b_" + op, x, y);
+        }
+
+        private static bool IsNaN(object o) => o is float f ? float.IsNaN(f) : o is double d && double.IsNaN(d);
+
         private static readonly string[] FloatUnary = { "abs", "neg", "ceil", "floor", "trunc", "nearest", "sqrt" };
 
         private static object[] FloatValues(string t, bool payloadNans = false)
@@ -2111,7 +2124,7 @@ namespace Wacs.Compilation.Test
                     foreach (var op in new[] { "add", "sub", "mul", "div", "min", "max", "copysign" })
                         foreach (var x in vs)
                             foreach (var y in vs)
-                                env.Call(t, "b_" + op, x, y);
+                                BinaryFloat(env, t, op, x, y);
                     foreach (var v in vs) env.Call(t, "cvt", v);
                 }
             });
@@ -2150,7 +2163,7 @@ namespace Wacs.Compilation.Test
                         env.ExpectReg(t, "b_" + op, true);
                         foreach (var x in vs)
                             foreach (var y in vs)
-                                env.Call(t, "b_" + op, x, y);
+                                BinaryFloat(env, t, op, x, y);
                     }
                 }
             });
