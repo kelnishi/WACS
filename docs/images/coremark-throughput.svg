@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 594" width="820" height="594" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">CoreMark throughput of WACS modes, native code, wasmtime and wasm3</title>
+<desc id="d">Two bar charts. Compiled code: native 35,377 iterations per second, wasmtime 31,829, WACS transpiler 22,501 under the JIT and 21,567 as a NativeAOT binary, WACS register interpreter 2,409. Interpreters: wasm3 2,908, WACS register tail-threaded 2,409, register switch loop 2,105, switch runtime with super-instructions 393, switch runtime 361, polymorphic with super-instructions 289, polymorphic 224.</desc>
+<style>
+.h{font-size:15px;font-weight:600;fill:#191919}
+.s{font-size:12px;fill:#666666}
+.l{font-size:12.5px;fill:#191919}
+.v{font-size:12.5px;fill:#191919;font-variant-numeric:tabular-nums}
+.p{fill:#666666}
+.t{font-size:11px;fill:#666666}
+.g{stroke:#e4e4e4;stroke-width:1}
+.a{stroke:#9c9c9c;stroke-width:1}
+.w{fill:#257de0}
+.o{fill:#f47230}
+@media (prefers-color-scheme: dark){
+.h,.l,.v{fill:#efefef}
+.s,.t,.p{fill:#9c9c9c}
+.g{stroke:#383838}
+.a{stroke:#666666}
+.w{fill:#338ced}
+.o{fill:#e76624}
+}
+</style>
+<g transform="translate(12,10)">
+<text class="h" x="0" y="16">CoreMark throughput: compiled code</text>
+<text class="s" x="0" y="34">The transpiler turns a module into a .NET assembly. Values are iterations per second and percent of native.</text>
+<line class="g" x1="300.0" y1="50" x2="300.0" y2="200"/>
+<text class="t" x="300.0" y="216" text-anchor="middle">0</text>
+<line class="g" x1="395.0" y1="50" x2="395.0" y2="200"/>
+<text class="t" x="395.0" y="216" text-anchor="middle">10,000</text>
+<line class="g" x1="490.0" y1="50" x2="490.0" y2="200"/>
+<text class="t" x="490.0" y="216" text-anchor="middle">20,000</text>
+<line class="g" x1="585.0" y1="50" x2="585.0" y2="200"/>
+<text class="t" x="585.0" y="216" text-anchor="middle">30,000</text>
+<line class="g" x1="680.0" y1="50" x2="680.0" y2="200"/>
+<text class="t" x="680.0" y="216" text-anchor="middle">40,000</text>
+<line class="a" x1="300" y1="50" x2="300" y2="200"/>
+<text class="l" x="290" y="69" text-anchor="end">Native C, clang -O3</text>
+<path class="o" d="M300,57.0 h332.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-332.1 z"/>
+<text class="v" x="644.1" y="69">35,377 <tspan class="p">· 100%</tspan></text>
+<text class="l" x="290" y="99" text-anchor="end">wasmtime 44</text>
+<path class="o" d="M300,87.0 h298.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-298.4 z"/>
+<text class="v" x="610.4" y="99">31,829 <tspan class="p">· 90%</tspan></text>
+<text class="l" x="290" y="129" text-anchor="end">WACS transpiler (JIT)</text>
+<path class="w" d="M300,117.0 h209.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-209.8 z"/>
+<text class="v" x="521.8" y="129">22,501 <tspan class="p">· 64%</tspan></text>
+<text class="l" x="290" y="159" text-anchor="end">WACS transpiler (NativeAOT, wacs aot)</text>
+<path class="w" d="M300,147.0 h200.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-200.9 z"/>
+<text class="v" x="512.9" y="159">21,567 <tspan class="p">· 61%</tspan></text>
+<text class="l" x="290" y="189" text-anchor="end">WACS register interpreter</text>
+<path class="w" d="M300,177.0 h18.9 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-18.9 z"/>
+<text class="v" x="330.9" y="189">2,409 <tspan class="p">· 6.8%</tspan></text>
+<text class="t" x="490.0" y="232" text-anchor="middle">CoreMark iterations per second</text>
+<text class="h" x="0" y="276">CoreMark throughput: interpreters</text>
+<text class="s" x="0" y="294">The same axis at 13× the scale. No runtime code generation in any WACS row.</text>
+<line class="g" x1="300.0" y1="310" x2="300.0" y2="520"/>
+<text class="t" x="300.0" y="536" text-anchor="middle">0</text>
+<line class="g" x1="426.7" y1="310" x2="426.7" y2="520"/>
+<text class="t" x="426.7" y="536" text-anchor="middle">1,000</text>
+<line class="g" x1="553.3" y1="310" x2="553.3" y2="520"/>
+<text class="t" x="553.3" y="536" text-anchor="middle">2,000</text>
+<line class="g" x1="680.0" y1="310" x2="680.0" y2="520"/>
+<text class="t" x="680.0" y="536" text-anchor="middle">3,000</text>
+<line class="a" x1="300" y1="310" x2="300" y2="520"/>
+<text class="l" x="290" y="329" text-anchor="end">wasm3 0.5</text>
+<path class="o" d="M300,317.0 h364.3 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-364.3 z"/>
+<text class="v" x="676.3" y="329">2,908 <tspan class="p">· 8.2%</tspan></text>
+<text class="l" x="290" y="359" text-anchor="end">WACS register, tail-threaded</text>
+<path class="w" d="M300,347.0 h301.1 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-301.1 z"/>
+<text class="v" x="613.1" y="359">2,409 <tspan class="p">· 6.8%</tspan></text>
+<text class="l" x="290" y="389" text-anchor="end">WACS register, switch loop</text>
+<path class="w" d="M300,377.0 h262.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-262.6 z"/>
+<text class="v" x="574.6" y="389">2,105 <tspan class="p">· 6.0%</tspan></text>
+<text class="l" x="290" y="419" text-anchor="end">WACS switch runtime + super</text>
+<path class="w" d="M300,407.0 h45.8 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-45.8 z"/>
+<text class="v" x="357.8" y="419">393 <tspan class="p">· 1.1%</tspan></text>
+<text class="l" x="290" y="449" text-anchor="end">WACS switch runtime</text>
+<path class="w" d="M300,437.0 h41.7 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-41.7 z"/>
+<text class="v" x="353.7" y="449">361 <tspan class="p">· 1.0%</tspan></text>
+<text class="l" x="290" y="479" text-anchor="end">WACS polymorphic + super</text>
+<path class="w" d="M300,467.0 h32.6 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-32.6 z"/>
+<text class="v" x="344.6" y="479">289 <tspan class="p">· 0.8%</tspan></text>
+<text class="l" x="290" y="509" text-anchor="end">WACS polymorphic (default)</text>
+<path class="w" d="M300,497.0 h24.4 a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-24.4 z"/>
+<text class="v" x="336.4" y="509">224 <tspan class="p">· 0.6%</tspan></text>
+<text class="t" x="490.0" y="552" text-anchor="middle">CoreMark iterations per second</text>
+<rect class="w" x="0" y="568" width="12" height="12" rx="2"/><text class="l" x="18" y="578">WACS</text>
+<rect class="o" x="76" y="568" width="12" height="12" rx="2"/><text class="l" x="94" y="578">Other runtimes and native code</text>
+<text class="t" x="796" y="578" text-anchor="end">Medians of three runs, one session, arm64 macOS. Source: Wacs.Bench/coremark.</text>
+</g>
+</svg>

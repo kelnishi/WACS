@@ -2,7 +2,8 @@
 
 WACS interprets WebAssembly where generating code at run time is not allowed: NativeAOT, Unity IL2CPP, iOS. The
 register interpreter is the fastest of its interpreters under that constraint. It runs CoreMark 5× to 7× faster than
-the switch runtime with super-instructions, and a call-bound workload about 10× faster.
+the switch runtime with super-instructions and 9× to 11× faster than the default polymorphic interpreter, within 20%
+of wasm3. A call-bound workload runs about 10× faster than on the switch runtime.
 
 It is a tier above the switch runtime. Each function is either lowered to register code or left on the switch
 runtime, and the two call each other freely.
@@ -102,50 +103,55 @@ any call that leaves register code, and when a call returns to a function of ano
 
 ## Measurements
 
-Medians of three runs on one arm64 macOS machine, .NET 8.0 runtime (the CLI runs on .NET 9.0). Every row of a table
-ran in the same session. `×` columns are relative to the switch runtime with super-instructions.
+Medians of three runs in one session on an arm64 Mac, .NET 8.0.11 runtime (the CLI runs on .NET 9.0). `×` columns are
+relative to the switch runtime with super-instructions. The modules come from `Wacs.Bench/coremark`, built from the
+EEMBC source with Apple clang 21 at `-O3`.
 
 **CoreMark, iterations per second** — `coremark-minimal.wasm`, self-timed over about 20 s, hosted by
 `Wacs.Bench/Wacs.InterpBench`:
 
 | Interpreter | CoreCLR JIT | × | NativeAOT | × | `netstandard2.1` build on CoreCLR | × |
 |---|---:|---:|---:|---:|---:|---:|
-| Polymorphic | 207 | 0.55 | 188 | 0.51 | | |
-| Polymorphic, super-instructions | 255 | 0.67 | 257 | 0.70 | | |
-| Switch runtime | 354 | 0.94 | 346 | 0.94 | | |
-| Switch runtime, super-instructions | 378 | 1.00 | 369 | 1.00 | 387 | 1.00 |
-| Register, switch dispatch | 1,983 | 5.2 | 1,989 | 5.4 | 1,963 | 5.1 |
-| Register, tail-threaded dispatch | 2,357 | 6.2 | 2,629 | 7.1 | 1,962 (switch loop) | 5.1 |
+| Polymorphic | 209 | 0.52 | 197 | 0.51 | | |
+| Polymorphic, super-instructions | 265 | 0.66 | 253 | 0.66 | | |
+| Switch runtime | 376 | 0.94 | 366 | 0.95 | | |
+| Switch runtime, super-instructions | 399 | 1.00 | 385 | 1.00 | 398 | 1.00 |
+| Register, switch dispatch | 2,040 | 5.1 | 2,053 | 5.3 | 2,086 | 5.2 |
+| Register, tail-threaded dispatch | 2,393 | 6.0 | 2,688 | 7.0 | 2,073 (switch loop) | 5.2 |
 
 **Recursive `fib(35)`, milliseconds** — `fib-rec` in `Wacs.Bench/Wacs.Bench/fib.wasm`, 29.9 million calls:
 
 | Interpreter | CoreCLR JIT | × | NativeAOT | × | `netstandard2.1` build on CoreCLR | × |
 |---|---:|---:|---:|---:|---:|---:|
-| Polymorphic | 2,857 | 1.25 | 2,985 | 1.23 | | |
-| Polymorphic, super-instructions | 2,344 | 1.53 | 2,301 | 1.59 | | |
-| Switch runtime | 3,674 | 0.97 | 3,757 | 0.97 | | |
-| Switch runtime, super-instructions | 3,580 | 1.00 | 3,657 | 1.00 | 3,489 | 1.00 |
-| Register, switch dispatch | 376 | 9.5 | 352 | 10.4 | 378 | 9.2 |
-| Register, tail-threaded dispatch | 357 | 10.0 | 363 | 10.1 | 380 (switch loop) | 9.2 |
+| Polymorphic | 2,796 | 1.23 | 2,908 | 1.28 | | |
+| Polymorphic, super-instructions | 2,310 | 1.49 | 2,311 | 1.61 | | |
+| Switch runtime | 3,698 | 0.93 | 3,857 | 0.96 | | |
+| Switch runtime, super-instructions | 3,436 | 1.00 | 3,715 | 1.00 | 3,392 | 1.00 |
+| Register, switch dispatch | 374 | 9.2 | 357 | 10.4 | 368 | 9.2 |
+| Register, tail-threaded dispatch | 359 | 9.6 | 340 | 10.9 | 372 (switch loop) | 9.1 |
 
-**WASI CoreMark through the CLI, iterations per second** — `wacs run <flags> coremark.wasm`, CoreCLR JIT:
+**WASI CoreMark through the CLI, iterations per second** — `wacs run <flags> coremark-wasi.wasm` on CoreCLR, with
+the same module on other runtimes and the same source built natively:
 
-| Flags | iter/s | × |
-|---|---:|---:|
-| *(none)* | 215 | 0.56 |
-| `--super` | 293 | 0.76 |
-| `--switch` | 360 | 0.93 |
-| `--switch --super` | 387 | 1.00 |
-| `--register` | 2,081 | 5.4 |
-| `--register --register-dispatch tail` | 2,465 | 6.4 |
-| `--engine transpiler` | 13,046 | 33.7 |
+| Runner | iter/s | × | % of native |
+|---|---:|---:|---:|
+| Native `clang -O3` | 35,377 | 90 | 100% |
+| wasmtime 44.0.1 | 31,829 | 81 | 90% |
+| `wacs run --engine transpiler` | 22,501 | 57 | 64% |
+| wasm3 0.5.0 | 2,908 | 7.4 | 8.2% |
+| `wacs run --register --register-dispatch tail` | 2,409 | 6.1 | 6.8% |
+| `wacs run --register` | 2,105 | 5.4 | 6.0% |
+| `wacs run --switch --super` | 393 | 1.00 | 1.1% |
+| `wacs run --switch` | 361 | 0.92 | 1.0% |
+| `wacs run --super` | 289 | 0.74 | 0.8% |
+| `wacs run` | 224 | 0.57 | 0.6% |
 
 Three things the numbers show:
 
-- **The switch loop carries most of the gain.** Tail-threading adds 19% on CoreCLR and 32% on NativeAOT for
-  CoreMark, and nothing for the call-bound workload.
+- **The switch loop carries most of the gain.** Tail-threading adds 17% on CoreCLR and 31% on NativeAOT for
+  CoreMark, and at most 5% for the call-bound workload.
 - **The `netstandard2.1` build matches the `net8.0` switch loop**, so hosts that load that build get the 5× without
-  tail-threading.
+  tail-threading. It was measured on CoreCLR, not under IL2CPP.
 - **Register compilation adds no measurable instantiation time.** CoreMark instantiates in 10 ms under NativeAOT
   with the register interpreter on or off.
 
@@ -153,9 +159,9 @@ Reproduce with:
 
 ```bash
 dotnet build Wacs.Bench/Wacs.InterpBench -c Release
-dotnet Wacs.Bench/Wacs.InterpBench/bin/Release/net8.0/Wacs.InterpBench.dll regvm-tail coremark-minimal.wasm
-dotnet Wacs.Bench/Wacs.InterpBench/bin/Release/net8.0/Wacs.InterpBench.dll regvm fib.wasm --export fib-rec --arg 35
-dotnet publish Wacs.Bench/Wacs.InterpBench -c Release -r osx-arm64 -o out && out/Wacs.InterpBench regvm-tail coremark-minimal.wasm
+dotnet Wacs.Bench/Wacs.InterpBench/bin/Release/net8.0/Wacs.InterpBench.dll regvm-tail Wacs.Bench/coremark/coremark-minimal.wasm
+dotnet Wacs.Bench/Wacs.InterpBench/bin/Release/net8.0/Wacs.InterpBench.dll regvm Wacs.Bench/Wacs.Bench/fib.wasm --export fib-rec --arg 35
+dotnet publish Wacs.Bench/Wacs.InterpBench -c Release -r osx-arm64 -o out && out/Wacs.InterpBench regvm-tail Wacs.Bench/coremark/coremark-minimal.wasm
 dotnet build Wacs.Bench/Wacs.InterpBench -c Release -p:WacsCoreTfm=netstandard2.1 -o out-ns21
 ```
 
