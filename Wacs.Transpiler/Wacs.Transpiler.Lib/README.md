@@ -161,8 +161,9 @@ throughput by a factor of 2.93 with the JIT and 3.63 with NativeAOT
 
 An embedder that trusts its guest code can replace the bounds check of each
 cached access, or wrap it with tracing or watchpoints, without forking the
-transpiler. Set `TranspilerOptions.MemoryViewStrategy` to an `IMemoryViewStrategy`
-together with `MemoryViewMode.Cached`. The option has no CLI flag.
+transpiler. Set `TranspilerOptions.MemoryViewStrategy` to an `IMemoryViewStrategy`.
+It applies under `MemoryViewMode.Cached`, the default, so setting the strategy
+alone is enough to put it in force on an eligible module. The option has no CLI flag.
 
 | Member | Role |
 |---|---|
