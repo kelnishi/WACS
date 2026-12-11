@@ -1,5 +1,15 @@
 # Changelog
 
+## WACS.Transpiler.Lib 0.15.0 / WACS.Cli 1.11.1 / WACS.Transpiler 0.4.1
+
+Set `TranspilerOptions.MemoryViewStrategy` to an `IMemoryViewStrategy` to
+replace the address lowering of cached scalar accesses, for example to drop
+the bounds check for trusted guest code. `CheckedMemoryViewStrategy` is the
+default, and custom strategies can delegate to it. The strategy applies only
+with `MemoryViewMode.Cached`, and the transpiler reports a diagnostic when it
+ignores one. Both tools bundle the new library, and their command lines are
+unchanged.
+
 ## WACS.Transpiler.Lib 0.14.0 / WACS.Cli 1.11.0 / WACS.Transpiler 0.4.0
 
 Set `TranspilerOptions.MemoryViews` to `MemoryViewMode.Cached` or pass `--memory-views cached`

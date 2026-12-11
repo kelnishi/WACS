@@ -217,7 +217,7 @@ namespace Wacs.Transpiler.AOT
             // VariableEmitter addresses WASM locals by ordinal. Scratch locals
             // must follow the WASM locals and their argument shadows.
             if (MemoryViewPlan != null)
-                _memoryView = new MemoryViewEmitter(_il, MemoryViewPlan, _options.VerifyMemoryViews);
+                _memoryView = new MemoryViewEmitter(_il, MemoryViewPlan);
 
             // The function body is an implicit block — br 0 at function level
             // targets the function return. Push a function-level block.

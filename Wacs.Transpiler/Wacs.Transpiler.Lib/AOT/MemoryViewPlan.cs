@@ -16,9 +16,15 @@ namespace Wacs.Transpiler.AOT
         private readonly HashSet<InstructionBase> _barriers = new(ReferenceEqualityComparer.Instance);
         private int _accessCount;
 
+        private MemoryViewPlan(IMemoryViewStrategy strategy) => Strategy = strategy;
+
+        internal IMemoryViewStrategy Strategy { get; }
+
         internal bool NeedsCapture(InstructionBase inst) => _captures.Contains(inst);
 
-        internal static MemoryViewPlan?[] Analyze(FunctionInstance[] functions, Func<int, bool> canEmit, int importCount)
+        // candidates counts emitted functions with at least one scalar access.
+        internal static MemoryViewPlan?[] Analyze(FunctionInstance[] functions, Func<int, bool> canEmit, int importCount,
+            IMemoryViewStrategy strategy, out int candidates)
         {
             // Propagate invalidation backwards from fallback, host and unknown operations.
             // A recursive cycle with no path to a barrier preserves the backing.
@@ -59,14 +65,17 @@ namespace Wacs.Transpiler.AOT
             }
 
             var plans = new MemoryViewPlan?[functions.Length];
+            candidates = 0;
             for (int i = 0; i < functions.Length; i++)
             {
                 if (!emitted[i]) continue;
                 var body = functions[i].Body.Instructions;
-                var plan = new MemoryViewPlan();
+                var plan = new MemoryViewPlan(strategy);
                 plan.MarkBarriers(body, invalidates, importCount);
                 plan.PlanSequence(body, available: false);
-                if (plan._accessCount > plan._captures.Count)
+                if (plan._accessCount == 0) continue;
+                candidates++;
+                if (strategy.ShouldEmit(plan._accessCount, plan._captures.Count))
                     plans[i] = plan;
             }
             return plans;

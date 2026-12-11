@@ -16,8 +16,8 @@
              every invocation pointing at `wacs`. -->
         <PackageId>WACS.Transpiler</PackageId>
         <Title>WACS Transpiler (deprecated)</Title>
-        <Version>0.4.0</Version>
-        <AssemblyVersion>0.4.0</AssemblyVersion>
+        <Version>0.4.1</Version>
+        <AssemblyVersion>0.4.1</AssemblyVersion>
         <Authors>Kelvin Nishikawa</Authors>
         <Copyright>(c) 2025 Kelvin Nishikawa</Copyright>
         <Description>DEPRECATED — superseded by WACS.Cli (command: `wacs`). Install with: dotnet tool install -g WACS.Cli. Original: ahead-of-time WebAssembly-to-.NET IL transpiler for WACS. Installs the `wasm-transpile` CLI tool. For programmatic use, reference WACS.Transpiler.Lib.</Description>

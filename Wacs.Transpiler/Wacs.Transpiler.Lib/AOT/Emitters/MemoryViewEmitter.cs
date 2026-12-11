@@ -14,19 +14,15 @@ namespace Wacs.Transpiler.AOT.Emitters
     internal sealed class MemoryViewEmitter
     {
         private static readonly MethodInfo Capture = typeof(MemoryViewHelpers).GetMethod(nameof(MemoryViewHelpers.Capture))!;
-        private static readonly MethodInfo Verify = typeof(MemoryViewHelpers).GetMethod(nameof(MemoryViewHelpers.Verify))!;
-        private static readonly MethodInfo Address = typeof(MemoryViewHelpers).GetMethod(nameof(MemoryViewHelpers.Address))!;
         private static readonly MethodInfo KeepAlive = typeof(GC).GetMethod(nameof(GC.KeepAlive))!;
         private readonly ILGenerator _il;
         private readonly MemoryViewPlan _plan;
-        private readonly bool _verify;
         private readonly LocalBuilder _base, _length, _owner;
 
-        internal MemoryViewEmitter(ILGenerator il, MemoryViewPlan plan, bool verify)
+        internal MemoryViewEmitter(ILGenerator il, MemoryViewPlan plan)
         {
             _il = il;
             _plan = plan;
-            _verify = verify;
             _base = il.DeclareLocal(typeof(byte).MakeByRefType());
             _length = il.DeclareLocal(typeof(nuint));
             _owner = il.DeclareLocal(typeof(MemoryInstance));
@@ -56,7 +52,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             var op = inst.Op.x00;
             if (inst is InstMemoryLoad load)
             {
-                EmitAddress(load.MemOffset, load.LoadWidth);
+                EmitAddress(load.MemOffset, load.LoadWidth, isStore: false);
                 var read = op switch
                 {
                     WasmOpCode.I32Load8S or WasmOpCode.I64Load8S => OpCodes.Ldind_I1,
@@ -88,7 +84,7 @@ namespace Wacs.Transpiler.AOT.Emitters
                 };
                 var value = _il.DeclareLocal(type);
                 _il.Emit(OpCodes.Stloc, value);
-                EmitAddress(store.MemOffset, store.StoreWidth);
+                EmitAddress(store.MemOffset, store.StoreWidth, isStore: true);
                 _il.Emit(OpCodes.Ldloc, value);
                 if (type == typeof(long) && store.StoreWidth < 8) _il.Emit(OpCodes.Conv_I4);
                 var write = op switch
@@ -109,24 +105,10 @@ namespace Wacs.Transpiler.AOT.Emitters
             return true;
         }
 
-        private void EmitAddress(long offset, int width)
-        {
-            // The wasm32 address is already on the evaluation stack.
-            if (_verify)
-            {
-                _il.Emit(OpCodes.Ldarg_0);
-                _il.Emit(OpCodes.Ldloc, _owner);
-                _il.Emit(OpCodes.Ldloc, _base);
-                _il.Emit(OpCodes.Ldloc, _length);
-                _il.Emit(OpCodes.Call, Verify);
-            }
-
-            _il.Emit(OpCodes.Ldloc, _base);
-            _il.Emit(OpCodes.Ldloc, _length);
-            _il.Emit(OpCodes.Ldc_I4, unchecked((int)offset));
-            _il.Emit(OpCodes.Ldc_I4, width);
-            _il.Emit(OpCodes.Call, Address);
-        }
+        // The wasm32 address is already on the evaluation stack.
+        // IsScalarAccess admits only offsets that fit in a u32.
+        private void EmitAddress(long offset, int width, bool isStore) =>
+            _plan.Strategy.EmitAddress(new MemoryViewAccess(_il, _base, _length, _owner, (uint)offset, width, isStore));
 
         private void EmitUnaligned(OpCode op, int width)
         {
