@@ -158,32 +158,21 @@ namespace Wacs.Core.Types
                     validationContext.PushControlFrame(OpCode.Expr, funcType); //The root frame
                     validationContext.PushControlFrame(OpCode.Block, funcType); //For the end instruction
                     
-                    var instructionValidator = new WasmValidationContext.InstructionValidator();
-
                     int lastIndex = e.Instructions.Count - 1;
+                    int index = 0;
                     // @Spec 3.3.9. Instruction Sequences
-                    foreach (var (inst, index) in e.Instructions.Select((inst, index)=>(inst, index)))
+                    foreach (var inst in e.Instructions)
                     {
                         //Skip End for constant expressions
                         if (isConstant && index == lastIndex && inst.Op == OpCode.End)
                             break;
-                        
-                        var subContext = validationContext.PushSubContext(inst, index);
 
-                        try
+                        var errors = validationContext.ValidateInstruction(inst, index++);
+                        if (errors == null) continue;
+                        foreach (var error in errors)
                         {
-                            var result = instructionValidator.Validate(subContext);
-                            foreach (var error in result.Errors)
-                            {
-                                ctx.AddFailure($"Instruction.{error.PropertyName}", error.ErrorMessage);
-                            }
+                            ctx.AddFailure($"Instruction.{error.PropertyName}", error.ErrorMessage);
                         }
-                        catch (ValidationException exc)
-                        {
-                            ctx.AddFailure(exc.Message);
-                        }
-                        
-                        validationContext.PopValidationContext();
                     }
 
                     try
