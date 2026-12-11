@@ -10,6 +10,11 @@ disposal with guest execution; synchronous host callbacks can grow or replace
 the memory. A host that changes the memory from another thread while the guest
 runs sets `MemoryViewMode.Off` or passes `--memory-views off`.
 
+A `TranspilerOptions.MemoryViewStrategy` takes effect on an eligible module
+without an explicit `MemoryViews` setting. Review a strategy that drops the
+bounds check before upgrading: under 0.15.0 it was ignored, with a warning,
+unless `MemoryViews` was set to `Cached`.
+
 Small leaf functions are emitted without the entry stack guard: a body of
 numeric, local, global, control and scalar memory instructions with at most 64
 parameters and locals. Set `TranspilerOptions.ElideLeafStackGuards` to `false`
