@@ -9,6 +9,9 @@
     <IsPackable>false</IsPackable>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- `dotnet publish -r <rid>` produces a NativeAOT binary; `dotnet build` and
+         `dotnet run` stay on the JIT. -->
+    <PublishAot>true</PublishAot>
     <!-- TieredPGO off keeps JIT numbers repeatable from run to run. -->
     <TieredPGO>false</TieredPGO>
   </PropertyGroup>

@@ -213,6 +213,17 @@ namespace Wacs.Console.Verbs
             + "(faster, AOT-safe).")]
         public bool UseSwitch { get; set; }
 
+        [Option("register", HelpText =
+            "Use the register interpreter: functions are lowered to register "
+            + "code, and anything it does not cover runs on the switch runtime "
+            + "(fastest interpreter, AOT-safe). Implies --switch.")]
+        public bool UseRegister { get; set; }
+
+        [Option("register-dispatch", Default = "switch", MetaValue = "MODE",
+            HelpText = "Register interpreter dispatch: 'switch' (one switch loop) "
+            + "or 'tail' (tail-threaded handlers, faster on CoreCLR and NativeAOT).")]
+        public string RegisterDispatch { get; set; } = "switch";
+
         // ---- Transpiler engine knobs (only when --engine transpiler) ----
 
         [Option("simd", Default = "scalar", HelpText =
