@@ -38,7 +38,24 @@ jobs:
         run: dotnet build --configuration Release --no-restore
 
       - name: Run Spec Tests
-        run: dotnet test --configuration Release --no-build --verbosity normal Spec.Test/Spec.Test.csproj
+        # The test host occasionally crashes on this runner with no message.
+        # --blame-crash records the running test in a Sequence file and has
+        # createdump write a dump when the host dies; both land in
+        # TestResults/spec for the upload step below.
+        run: >-
+          dotnet test --configuration Release --no-build --verbosity normal
+          --blame-crash --blame-crash-dump-type mini
+          --results-directory TestResults/spec
+          Spec.Test/Spec.Test.csproj
+
+      - name: Upload Spec Test crash dump
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spec-test-blame
+          path: TestResults/spec
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Run Core Tests
         # WACS_AOT_TEST=1 opts into AotAcceptanceTests, which
