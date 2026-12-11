@@ -64,10 +64,10 @@ namespace Wacs.Console.Verbs
             + "inspecting the scaffolded csproj / Program.cs.")]
         public bool KeepTemp { get; set; }
 
-        [Option("memory-views", Default = "off", HelpText =
+        [Option("memory-views", Default = "cached", HelpText =
             "Scalar memory access: off | cached. For cached views, serialize external growth, "
             + "rebinding and disposal with guest execution.")]
-        public string MemoryViews { get; set; } = "off";
+        public string MemoryViews { get; set; } = "cached";
 
         [Option("aot-linked", HelpText =
             "Use the AotLinked transpiler emission target (skip the codec "

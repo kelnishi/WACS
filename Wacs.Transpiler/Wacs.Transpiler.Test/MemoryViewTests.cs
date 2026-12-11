@@ -357,11 +357,17 @@ namespace Wacs.Transpiler.Test
         [InlineData("(memory 1 2 shared)", MemoryViewMode.Cached)]
         [InlineData("(memory 1) (memory 1)", MemoryViewMode.Cached)]
         [InlineData("(memory 1)", MemoryViewMode.Off)]
-        [InlineData("(memory 1)", null)]
-        public void SharedMultiMemoryAndDefaultUseNormalHelpers(string memory, MemoryViewMode? mode)
+        public void SharedMultiMemoryAndOffUseNormalHelpers(string memory, MemoryViewMode? mode)
         {
             var result = Compile($"(module {memory} (func (result i32) i32.const 0 i32.load drop i32.const 4 i32.load))", mode);
             Assert.False(UsesView(result.Methods[0]));
+        }
+
+        [Fact]
+        public void DefaultOptionsUseViews()
+        {
+            var result = Compile("(module (memory 1) (func (result i32) i32.const 0 i32.load drop i32.const 4 i32.load))", mode: null);
+            Assert.True(UsesView(result.Methods[0]));
         }
 
         [Theory]
