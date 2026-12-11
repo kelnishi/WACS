@@ -153,19 +153,20 @@ namespace Wacs.Compilation
             public bool Pure;
         }
 
-        // Numeric ops whose register and register-immediate forms are inlined into the
-        // switch loop. Everything else is dispatched through RegDispatcher.Cold so the
-        // loop's method body stays small enough for the JIT to keep pc and fp enregistered.
-        private static readonly HashSet<string> HotNumerics = new HashSet<string>
+        // Which numeric ops are cases of the switch loop. Arithmetic, bitwise and
+        // comparison ops of all four types (0x45..0xA6) are, in their register and
+        // register-immediate forms, along with the integer width conversions below.
+        // The remaining conversions, the saturating truncations and every
+        // immediate-register form are dispatched through RegDispatcher.Cold: they are
+        // rare in compiled code, and each case left out keeps the loop's method smaller.
+        private static readonly HashSet<string> HotConversions = new HashSet<string>
         {
-            "I32Add", "I32Sub", "I32Mul", "I32And", "I32Or", "I32Xor", "I32Shl", "I32ShrS", "I32ShrU",
-            "I32Eq", "I32Ne", "I32LtS", "I32LtU", "I32GtS", "I32GtU", "I32LeS", "I32LeU", "I32GeS", "I32GeU",
-            "I32Eqz",
-            "I64Add", "I64Sub", "I64Mul", "I64And", "I64Or", "I64Xor", "I64Shl", "I64ShrS", "I64ShrU",
-            "I64Eq", "I64Ne", "I64LtS", "I64LtU", "I64GtS", "I64GtU", "I64Eqz",
-            "I32WrapI64", "I64ExtendI32S", "I64ExtendI32U", "I32Extend8S", "I32Extend16S",
-            "F64Add", "F64Sub", "F64Mul", "F64Div", "F32Add", "F32Sub", "F32Mul", "F32Div",
+            "I32WrapI64", "I64ExtendI32S", "I64ExtendI32U",
+            "I32Extend8S", "I32Extend16S", "I64Extend8S", "I64Extend16S", "I64Extend32S",
         };
+
+        private static bool IsHot(Numeric n)
+            => !n.IsExt && ((n.Raw >= 0x45 && n.Raw <= 0xA6) || HotConversions.Contains(n.Name));
 
         private static string Unpack(string type, string src) => type switch
         {
@@ -318,7 +319,7 @@ namespace Wacs.Compilation
             // ---- numerics ---------------------------------------------------------
             foreach (var n in numerics)
             {
-                bool hot = HotNumerics.Contains(n.Name);
+                bool hot = IsHot(n);
                 string f = "N_" + n.Name;
                 if (n.ParamTypes.Length == 1)
                 {

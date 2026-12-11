@@ -14,13 +14,16 @@
     <PublishAot>true</PublishAot>
     <!-- TieredPGO off keeps JIT numbers repeatable from run to run. -->
     <TieredPGO>false</TieredPGO>
+    <!-- Which Wacs.Core build to run against. `-p:WacsCoreTfm=netstandard2.1`
+         exercises the library as Unity and other netstandard hosts load it. -->
+    <WacsCoreTfm Condition="'$(WacsCoreTfm)' == ''">net8.0</WacsCoreTfm>
   </PropertyGroup>
   <ItemGroup>
     <!-- UndefineProperties stops a PublishAot publish from propagating into
          Wacs.Core's netstandard2.1 leg and the source generator's
          netstandard2.0 build, both of which trip NETSDK1207. -->
     <ProjectReference Include="..\..\Wacs.Core\Wacs.Core\Wacs.Core.csproj"
-                      SetTargetFramework="TargetFramework=net8.0"
+                      SetTargetFramework="TargetFramework=$(WacsCoreTfm)"
                       UndefineProperties="PublishAot;PublishTrimmed;PublishReadyToRun;SelfContained;RuntimeIdentifier" />
   </ItemGroup>
 </Project>
