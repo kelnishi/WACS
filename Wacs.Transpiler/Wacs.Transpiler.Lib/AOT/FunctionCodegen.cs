@@ -213,7 +213,7 @@ namespace Wacs.Transpiler.AOT
             // Stack guard: trap before CLR StackOverflow kills the process.
             // TryEnsureSufficientExecutionStack() is a cheap SP-vs-limit compare
             // that returns false when stack space is running low.
-            EmitStackGuard(_il);
+            if (!IsUnguardedLeaf()) EmitStackGuard(_il);
             // VariableEmitter addresses WASM locals by ordinal. Scratch locals
             // must follow the WASM locals and their argument shadows.
             if (MemoryViewPlan != null)
@@ -2235,16 +2235,53 @@ namespace Wacs.Transpiler.AOT
             return module.Globals[localIdx].Type.ContentType;
         }
 
+        // Bounds the frame an unguarded leaf adds below its caller's guard.
+        private const int UnguardedLeafMaxLocals = 64;
+
+        /// <summary>
+        /// A function whose body is pure computation calls nothing, so it cannot
+        /// extend a recursion, and every caller of it is guarded. Such a function
+        /// needs no guard of its own when its frame is small.
+        /// </summary>
+        private bool IsUnguardedLeaf() => _options.ElideLeafStackGuards
+            && _paramCount + _funcInst.Locals.Length <= UnguardedLeafMaxLocals
+            && IsPureComputation(_funcInst.Body.Instructions);
+
+        // This is an allowlist. Calls of every kind, exceptions, stack switching,
+        // GC, table, bulk and SIMD instructions all keep the guard.
+        private static bool IsPureComputation(IEnumerable<InstructionBase> instructions)
+        {
+            foreach (var inst in instructions)
+            {
+                var op = inst.Op.x00;
+                if (inst.GetType().Namespace == "Wacs.Core.Instructions.GC") return false;
+                bool pure = NumericEmitter.CanEmit(op) || VariableEmitter.CanEmit(op)
+                    || GlobalEmitter.CanEmit(op) || ControlEmitter.CanEmit(op)
+                    || (MemoryEmitter.CanEmit(op) && op != WasmOpCode.MemoryGrow);
+                if (!pure) return false;
+                if (inst is IBlockInstruction block)
+                    for (int i = 0; i < block.Count; i++)
+                        if (!IsPureComputation(block.GetBlock(i).Instructions)) return false;
+            }
+            return true;
+        }
+
         private static readonly MethodInfo TryEnsureStackMethod =
             typeof(RuntimeHelpers).GetMethod(
                 nameof(RuntimeHelpers.TryEnsureSufficientExecutionStack),
                 BindingFlags.Public | BindingFlags.Static)!;
 
+        private static readonly MethodInfo ThrowStackExhaustedMethod =
+            typeof(StackGuard).GetMethod(
+                nameof(StackGuard.ThrowStackExhausted),
+                BindingFlags.Public | BindingFlags.Static)!;
+
         /// <summary>
         /// Emit a stack depth guard at function entry.
         /// Calls RuntimeHelpers.TryEnsureSufficientExecutionStack() which is a cheap
-        /// SP-vs-limit compare. If it returns false, we throw a TrapException before
-        /// the CLR's unrecoverable StackOverflowException can fire.
+        /// SP-vs-limit compare. If it returns false, we throw a WasmRuntimeException
+        /// before the CLR's unrecoverable StackOverflowException can fire. The throw
+        /// lives in a helper so the prologue is two calls and a branch.
         /// </summary>
         private static void EmitStackGuard(ILGenerator il)
         {
@@ -2254,13 +2291,17 @@ namespace Wacs.Transpiler.AOT
             il.Emit(OpCodes.Call, TryEnsureStackMethod);
             il.Emit(OpCodes.Brtrue_S, okLabel);
 
-            // throw new WasmRuntimeException("call stack exhausted");
-            il.Emit(OpCodes.Ldstr, "call stack exhausted");
-            il.Emit(OpCodes.Newobj, typeof(WasmRuntimeException).GetConstructor(
-                new[] { typeof(string) })!);
-            il.Emit(OpCodes.Throw);
+            // StackGuard.ThrowStackExhausted();
+            il.Emit(OpCodes.Call, ThrowStackExhaustedMethod);
 
             il.MarkLabel(okLabel);
         }
+    }
+
+    /// <summary>Runtime entry point for the stack guard in emitted function prologues.</summary>
+    public static class StackGuard
+    {
+        // Unattributed so the JIT can see that the call never returns.
+        public static void ThrowStackExhausted() => throw new WasmRuntimeException("call stack exhausted");
     }
 }

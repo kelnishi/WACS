@@ -131,6 +131,15 @@ namespace Wacs.Transpiler.AOT
         /// </summary>
         public IMemoryViewStrategy? MemoryViewStrategy { get; set; }
 
+        /// <summary>
+        /// Omit the entry stack guard from small leaf functions: bodies of numeric,
+        /// local, global, control and scalar memory instructions with at most 64
+        /// parameters and locals. Such a function calls nothing, so it cannot extend
+        /// a recursion, and each of its callers checks the stack at its own entry.
+        /// Set to false to guard every function.
+        /// </summary>
+        public bool ElideLeafStackGuards { get; set; } = true;
+
         // Test instrumentation: emit a backing-identity check at every cached access.
         internal bool VerifyMemoryViews { get; set; }
 
