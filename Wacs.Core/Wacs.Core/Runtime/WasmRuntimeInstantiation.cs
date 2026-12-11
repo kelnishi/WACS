@@ -645,6 +645,9 @@ namespace Wacs.Core.Runtime
                             useSuperInstructions: GetExecContext().Attributes.UseSwitchSuperInstructions,
                             declaredLocalTypes: functionInstance.Locals);
                     }
+
+                    if (eagerCompile && GetExecContext().Attributes.UseRegisterInterpreter)
+                        Wacs.Core.Compilation.RegVm.RegRuntime.EnsureCompiled(GetExecContext(), functionInstance);
                 }
             }
         }

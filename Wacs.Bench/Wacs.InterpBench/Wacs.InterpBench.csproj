@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <LangVersion>9</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Wacs.InterpBench</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- `dotnet publish -r <rid>` produces a NativeAOT binary; `dotnet build` and
+         `dotnet run` stay on the JIT. -->
+    <PublishAot>true</PublishAot>
+    <!-- TieredPGO off keeps JIT numbers repeatable from run to run. -->
+    <TieredPGO>false</TieredPGO>
+    <!-- Which Wacs.Core build to run against. `-p:WacsCoreTfm=netstandard2.1`
+         exercises the library as Unity and other netstandard hosts load it. -->
+    <WacsCoreTfm Condition="'$(WacsCoreTfm)' == ''">net8.0</WacsCoreTfm>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- UndefineProperties stops a PublishAot publish from propagating into
+         Wacs.Core's netstandard2.1 leg and the source generator's
+         netstandard2.0 build, both of which trip NETSDK1207. -->
+    <ProjectReference Include="..\..\Wacs.Core\Wacs.Core\Wacs.Core.csproj"
+                      SetTargetFramework="TargetFramework=$(WacsCoreTfm)"
+                      UndefineProperties="PublishAot;PublishTrimmed;PublishReadyToRun;SelfContained;RuntimeIdentifier" />
+  </ItemGroup>
+</Project>

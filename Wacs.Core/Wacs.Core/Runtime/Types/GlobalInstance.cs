@@ -84,6 +84,30 @@ namespace Wacs.Core.Runtime.Types
             }
         }
 
+        /// <summary>
+        /// Reads a numeric global as the 64-bit pattern the register interpreter keeps
+        /// in its register file (a 32-bit value occupies the low half).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal ulong RawGet()
+        {
+            var l = _lock;
+            if (l == null) return _value.Data.UInt64;
+            lock (l) return _value.Data.UInt64;
+        }
+
+        /// <summary>
+        /// Writes a numeric global from a register-file pattern. The value's type tag
+        /// is left as declared; validation has already proved the global mutable.
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal void RawSet(ulong raw)
+        {
+            var l = _lock;
+            if (l == null) { _value.Data.UInt64 = raw; return; }
+            lock (l) _value.Data.UInt64 = raw;
+        }
+
         public Value Value
         {
             get

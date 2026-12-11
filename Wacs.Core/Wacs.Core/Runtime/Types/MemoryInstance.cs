@@ -160,6 +160,11 @@ namespace Wacs.Core.Runtime.Types
         /// </summary>
         public bool Grow(long numPages)
         {
+            // The delta is unsigned in WebAssembly. A value that arrives negative is a
+            // delta of 2^31 pages or more (2^63 for a 64-bit memory), which no memory can hold.
+            if (numPages < 0)
+                return false;
+
             long oldNumPages = StorageMode == MemoryStorageMode.NativePointer
                 ? (long)(NativeSize / Constants.PageSize)
                 : Data.Length / Constants.PageSize;

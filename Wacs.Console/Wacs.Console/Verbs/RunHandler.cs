@@ -388,7 +388,14 @@ namespace Wacs.Console.Verbs
 
             // --super / --switch wiring (interpreter-only). Mirrors the
             // legacy Wacs.Console mutually-exclusive logic.
-            if (opts.UseSwitch)
+            if (opts.UseRegister)
+            {
+                runtime.UseRegisterInterpreter = true;
+                runtime.RegisterDispatch = ParseRegisterDispatch(opts.RegisterDispatch);
+                runtime.ExecContext.Attributes.UseSwitchSuperInstructions
+                    = opts.SuperInstructions;
+            }
+            else if (opts.UseSwitch)
             {
                 runtime.UseSwitchRuntime = true;
                 runtime.ExecContext.Attributes.UseSwitchSuperInstructions
@@ -1287,6 +1294,14 @@ namespace Wacs.Console.Verbs
                 System.Console.Error.WriteLine("  " + d);
             return 2;
         }
+
+        private static RegisterDispatch ParseRegisterDispatch(string value) => (value ?? "").ToLowerInvariant() switch
+        {
+            "switch" => RegisterDispatch.Switch,
+            "tail" => RegisterDispatch.TailThreaded,
+            _ => throw new ArgumentException(
+                $"--register-dispatch: expected 'switch' or 'tail', got '{value}'"),
+        };
 
         private static SimdStrategy ParseSimdStrategy(string value) => value switch
         {

@@ -1,0 +1,5 @@
+Gen.cs
+prog.bin
+counts.json
+*.instr.wasm
+aot/

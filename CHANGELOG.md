@@ -1,5 +1,53 @@
 # Changelog
 
+## WACS 0.17.0 / WACS.Cli 1.12.1 — register interpreter
+
+Set `WasmRuntime.UseRegisterInterpreter = true` before instantiating, or pass
+`wacs run --register`, to run functions as register code. It generates no code
+at run time, and on CoreMark it is 5.1× the throughput of `--switch --super`
+with switch dispatch and 6.0× (CoreCLR) to 7.0× (NativeAOT) with tail-threaded
+dispatch, which is 9× to 11× the default interpreter. Recursive `fib(35)` runs
+about 10× faster. The option is off by default.
+
+| CoreMark iter/s | CoreCLR JIT | NativeAOT | `netstandard2.1` build |
+|---|---:|---:|---:|
+| `--switch --super` | 399 | 385 | 398 |
+| `--register` | 2,040 | 2,053 | 2,086 |
+| `--register --register-dispatch tail` | 2,393 | 2,688 | switch loop |
+
+* **`WasmRuntime.UseRegisterInterpreter`** also turns on `UseSwitchRuntime`.
+  Coverage is per function: one that uses reference types, GC, exceptions,
+  SIMD, atomics, tail calls, table instructions or a memory other than an
+  unshared 32-bit memory 0 runs on the switch runtime, and calls cross
+  between the two.
+* **`WasmRuntime.RegisterDispatch`** selects `RegisterDispatch.Switch`
+  (default) or `RegisterDispatch.TailThreaded`. Tail-threaded dispatch exists
+  in the `net8.0` build; the `netstandard2.1` build runs the switch loop for
+  either value.
+* **`RuntimeAttributes.RegisterFileSlots`** sizes the register file, which is
+  unmanaged memory (2 MB per `ExecContext` by default).
+* **`wacs run --register`** and **`--register-dispatch {switch|tail}`** expose
+  both on the command line.
+* The register interpreter uses `unsafe` pointer code, and the `net8.0` build
+  contains `tail. calli` woven at build time by InlineIL.Fody. A NativeAOT
+  publish reports no IL warnings from `Wacs.Core`.
+* The WebAssembly 3.0 test suite passes in both dispatch modes, and 46
+  differential tests compare register code with the switch runtime.
+* `Wacs.Bench/Wacs.InterpBench` is the benchmark host, and
+  `docs/register-interpreter.md` has the design and the full measurements.
+* `Wacs.Bench/coremark` holds CoreMark modules built from the EEMBC source,
+  with the port and build script. The README's performance section has one
+  table and a chart measured on them, including native code, wasmtime and
+  wasm3, and the polymorphic, super-instruction and switch-runtime sections
+  moved to `docs/interpreter-strategies.md`.
+
+Two fixes apply to every interpreter:
+
+* `i64.trunc_f32_s`, `i64.trunc_f32_u`, `i64.trunc_f64_s` and
+  `i64.trunc_f64_u` trap with integer overflow for a value at or above 2^64.
+  They threw `FormatException`.
+* `memory.grow` fails for a delta of 2^31 pages or more. It shrank the memory.
+
 ## WACS.Transpiler.Lib 0.16.0 / WACS.Cli 1.12.0 / WACS.Transpiler 0.5.0
 
 `TranspilerOptions.MemoryViews` defaults to `MemoryViewMode.Cached`, and

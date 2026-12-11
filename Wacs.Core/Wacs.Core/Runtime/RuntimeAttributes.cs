@@ -17,6 +17,25 @@ using Wacs.Core.Runtime.Concurrency;
 
 namespace Wacs.Core.Runtime
 {
+    /// <summary>
+    /// Dispatch techniques of the register interpreter.
+    /// </summary>
+    public enum RegisterDispatch
+    {
+        /// <summary>
+        /// One loop around a <c>switch</c> over the opcode. Portable to every target,
+        /// including IL2CPP.
+        /// </summary>
+        Switch = 0,
+
+        /// <summary>
+        /// Each instruction's handler jumps straight to the next handler through a
+        /// <c>tail. calli</c>. Faster on CoreCLR and NativeAOT (net8.0 and later);
+        /// other targets run the switch loop instead.
+        /// </summary>
+        TailThreaded = 1,
+    }
+
     public class RuntimeAttributes
     {
         /// <summary>
@@ -106,6 +125,30 @@ namespace Wacs.Core.Runtime
         /// runtime for benchmark runs and production-style workloads.</para>
         /// </summary>
         public bool UseSwitchSuperInstructions = false;
+
+        /// <summary>
+        /// Compile each eligible function to register code and run it on the register
+        /// interpreter. Functions that use an instruction outside the register
+        /// interpreter's set (reference types, GC, exceptions, SIMD, atomics, tail
+        /// calls, memories other than a 32-bit unshared memory 0) run on the switch
+        /// runtime, and calls cross between the two freely. Requires
+        /// <see cref="WasmRuntime.UseSwitchRuntime"/>; set both through
+        /// <see cref="WasmRuntime.UseRegisterInterpreter"/>.
+        /// </summary>
+        public bool UseRegisterInterpreter = false;
+
+        /// <summary>
+        /// How the register interpreter moves from one instruction to the next.
+        /// </summary>
+        public RegisterDispatch RegisterDispatch = RegisterDispatch.Switch;
+
+        /// <summary>
+        /// Size of the register interpreter's register file, in 64-bit slots. Every
+        /// active frame of register code takes its locals and operand slots from this
+        /// file; a call that does not fit raises the same exhaustion error as a call
+        /// past <see cref="MaxCallStack"/>.
+        /// </summary>
+        public int RegisterFileSlots = 1 << 18;
 
         public int MaxFunctionLocals = 2048;
 
