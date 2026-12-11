@@ -574,19 +574,33 @@ namespace Wacs.Transpiler.AOT
 
             var module = moduleInst.Repr;
             MemoryViewPlan?[]? plans = null;
-            if (_options.MemoryViews == MemoryViewMode.Cached && module.ImportedMems.Count == 0 && module.Memories.Count == 1
-                && !module.Memories[0].Limits.Shared && module.Memories[0].Limits.AddressType == AddrType.I32)
-                plans = MemoryViewPlan.Analyze(siblings, i => CreateGenerator(i).CanEmitBody, importCount);
+            var customStrategy = _options.MemoryViewStrategy;
+            IMemoryViewStrategy viewStrategy = customStrategy ?? CheckedMemoryViewStrategy.Instance;
+            if (_options.VerifyMemoryViews)
+                viewStrategy = new VerifyingMemoryViewStrategy(viewStrategy);
+            bool viewsEligible = module.ImportedMems.Count == 0 && module.Memories.Count == 1
+                && !module.Memories[0].Limits.Shared && module.Memories[0].Limits.AddressType == AddrType.I32;
+            int viewCandidates = 0, viewFunctions = 0;
+            if (_options.MemoryViews == MemoryViewMode.Cached && viewsEligible)
+                plans = MemoryViewPlan.Analyze(siblings, i => CreateGenerator(i).CanEmitBody, importCount,
+                    viewStrategy, out viewCandidates);
+            else if (customStrategy != null && module.Memories.Count + module.ImportedMems.Count > 0)
+                diagnostics.Warning(_options.MemoryViews != MemoryViewMode.Cached
+                    ? "MemoryViewStrategy is ignored because MemoryViews is not Cached."
+                    : "MemoryViewStrategy is ignored because memory views need exactly one defined, " +
+                      "unshared wasm32 memory and no imported memory.");
 
             for (int i = 0; i < siblings.Length; i++)
             {
                 var funcInst = siblings[i];
                 var mb = methodBuilders[i];
                 var codegen = CreateGenerator(i);
+                bool viewed = plans?[i] != null;
                 codegen.MemoryViewPlan = plans?[i];
                 if (plans != null) plans[i] = null;
 
                 bool emitted = codegen.TryEmit();
+                if (emitted && viewed) viewFunctions++;
 
                 if (!emitted)
                 {
@@ -607,6 +621,12 @@ namespace Wacs.Transpiler.AOT
                 else
                     manifest.FallbackCount++;
             }
+
+            if (plans != null && customStrategy != null)
+                diagnostics.Info($"MemoryViewStrategy lowered scalar accesses in {viewFunctions} of " +
+                    $"{viewCandidates} transpilable functions that access memory. The rest use checked per-access helpers.");
+            if (viewFunctions > 0)
+                viewStrategy.AnnotateAssembly(assemblyBuilder);
 
             // === Generate Module class (implements IExports, accepts IImports) ===
             var moduleClassGen = new ModuleClassGenerator(

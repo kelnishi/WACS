@@ -19,13 +19,16 @@ namespace Wacs.Transpiler.Test
     public class MemoryViewTests
     {
         private static TranspilationResult Compile(string wat, MemoryViewMode? mode = MemoryViewMode.Cached,
-            Action<WasmRuntime>? configure = null, bool verify = false)
+            Action<WasmRuntime>? configure = null, bool verify = false, IMemoryViewStrategy? strategy = null)
         {
             var runtime = new WasmRuntime();
             runtime.BindHostFunction<Action>(("host", "change"), () => { });
             configure?.Invoke(runtime);
             var module = runtime.InstantiateModule(TextModuleParser.ParseWat(wat));
-            var options = new TranspilerOptions { Emission = EmissionTarget.Standard, VerifyMemoryViews = verify };
+            var options = new TranspilerOptions
+            {
+                Emission = EmissionTarget.Standard, VerifyMemoryViews = verify, MemoryViewStrategy = strategy,
+            };
             if (mode.HasValue)
                 options.MemoryViews = mode.Value;
             var result = new ModuleTranspiler("Views", options).Transpile(module, runtime);
@@ -35,6 +38,117 @@ namespace Wacs.Transpiler.Test
 
         private static bool UsesView(MethodInfo method) => method.GetMethodBody()!.LocalVariables
             .Any(local => local.LocalType == typeof(byte).MakeByRefType());
+
+        private static bool ReferencesHelper(TranspilationResult result, string helper)
+        {
+            var path = Path.GetTempFileName();
+            try
+            {
+                result.SaveAssembly(path);
+                using var pe = new PEReader(File.OpenRead(path));
+                var md = pe.GetMetadataReader();
+                return md.MemberReferences.Select(md.GetMemberReference).Any(m =>
+                    md.StringComparer.Equals(m.Name, helper) &&
+                    m.Parent.Kind == HandleKind.TypeReference &&
+                    md.StringComparer.Equals(md.GetTypeReference((TypeReferenceHandle)m.Parent).Name, nameof(MemoryViewHelpers)));
+            }
+            finally { File.Delete(path); }
+        }
+
+        private const string StoreThenLoad = @"(module (memory 1) (func (result i32)
+            i32.const 8 i32.const 513 i32.store16 offset=2
+            i32.const 8 i32.load16_u offset=2))";
+
+        [Theory]
+        [InlineData(MemoryStorageMode.ManagedArray)]
+        [InlineData(MemoryStorageMode.NativePointer)]
+        public void CustomStrategyLowersEachCachedAccess(MemoryStorageMode mode)
+        {
+            var strategy = new RecordingMemoryViewStrategy();
+            var result = Compile(StoreThenLoad, strategy: strategy);
+            Assert.Equal(new[] { (2u, 2, true), (2u, 2, false) }, strategy.Accesses);
+            using var mem = new MemoryInstance(new MemoryType(1, 1), mode);
+            Assert.Equal(513, result.Methods[0].CreateDelegate<Func<ThinContext, int>>()(new ThinContext(new[] { mem })));
+        }
+
+        [Theory]
+        [InlineData(MemoryStorageMode.ManagedArray)]
+        [InlineData(MemoryStorageMode.NativePointer)]
+        public void UncheckedStrategyReplacesTheBoundsCheck(MemoryStorageMode mode)
+        {
+            var result = Compile(@"(module (memory 1) (func (param i32) (result i64)
+                local.get 0 i64.const 0x0102030405060708 i64.store offset=3
+                local.get 0 f64.const 2.5 f64.store offset=40
+                local.get 0 i64.load offset=3
+                local.get 0 f64.load offset=40 i64.trunc_f64_s i64.add))", strategy: new UncheckedMemoryViewStrategy());
+            Assert.True(UsesView(result.Methods[0]));
+            Assert.False(ReferencesHelper(result, nameof(MemoryViewHelpers.Address)));
+            using var mem = new MemoryInstance(new MemoryType(1, 1), mode);
+            var run = result.Methods[0].CreateDelegate<Func<ThinContext, int, long>>();
+            Assert.Equal(0x0102030405060708L + 2, run(new ThinContext(new[] { mem }), 100));
+            Assert.Equal(8, mem.AsSpan(103, 1)[0]);
+        }
+
+        [Fact]
+        public void DefaultStrategyCallsTheCheckedHelper()
+        {
+            var result = Compile(StoreThenLoad);
+            Assert.True(ReferencesHelper(result, nameof(MemoryViewHelpers.Address)));
+        }
+
+        [Fact]
+        public void ShouldEmitSelectsFunctions()
+        {
+            const string single = @"(module (memory 1) (func (result i32) i32.const 4 i32.load))";
+            Assert.False(UsesView(Compile(single).Methods[0]));
+            var widened = Compile(single, strategy: new RecordingMemoryViewStrategy((accesses, _) => accesses > 0));
+            Assert.True(UsesView(widened.Methods[0]));
+            using var mem = new MemoryInstance(new MemoryType(1, 1));
+            mem.AsSpan(4, 1)[0] = 9;
+            Assert.Equal(9, widened.Methods[0].CreateDelegate<Func<ThinContext, int>>()(new ThinContext(new[] { mem })));
+
+            var declined = new RecordingMemoryViewStrategy((_, _) => false);
+            Assert.False(UsesView(Compile(StoreThenLoad, strategy: declined).Methods[0]));
+            Assert.Empty(declined.Accesses);
+            Assert.Equal(0, declined.Annotations);
+        }
+
+        [Fact]
+        public void StrategyAnnotatesAnAssemblyThatUsesIt()
+        {
+            var strategy = new RecordingMemoryViewStrategy();
+            var result = Compile(@"(module (memory 1)
+                (func (result i32) i32.const 4 i32.load)
+                (func (result i32) i32.const 0 i32.load drop i32.const 4 i32.load))", strategy: strategy);
+            Assert.Equal(1, strategy.Annotations);
+            Assert.Contains(result.Assembly.GetCustomAttributes<AssemblyMetadataAttribute>(),
+                a => a.Key == RecordingMemoryViewStrategy.MetadataKey && a.Value == "recording");
+            Assert.Contains(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Info
+                && d.Message.StartsWith("MemoryViewStrategy lowered scalar accesses in 1 of 2 "));
+        }
+
+        [Fact]
+        public void ModuleWithoutMemoryDoesNotReportTheStrategy()
+        {
+            var result = Compile("(module (func (result i32) i32.const 1))", strategy: new RecordingMemoryViewStrategy());
+            Assert.DoesNotContain(result.Diagnostics, d => d.Message.StartsWith("MemoryViewStrategy"));
+        }
+
+        [Theory]
+        [InlineData("(memory 1)", MemoryViewMode.Off, "is not Cached")]
+        [InlineData("(memory 1) (memory 1)", MemoryViewMode.Cached, "exactly one defined")]
+        [InlineData("(memory 1 2 shared)", MemoryViewMode.Cached, "exactly one defined")]
+        public void IgnoredStrategyIsReported(string memory, MemoryViewMode mode, string reason)
+        {
+            var strategy = new RecordingMemoryViewStrategy();
+            var result = Compile($"(module {memory} (func (result i32) i32.const 0 i32.load drop i32.const 4 i32.load))",
+                mode, strategy: strategy);
+            Assert.False(UsesView(result.Methods[0]));
+            Assert.Empty(strategy.Accesses);
+            Assert.Equal(0, strategy.Annotations);
+            Assert.Contains(result.Diagnostics, d => d.Severity == DiagnosticSeverity.Warning
+                && d.Message.StartsWith("MemoryViewStrategy is ignored") && d.Message.Contains(reason));
+        }
 
         [Theory]
         [InlineData(MemoryStorageMode.ManagedArray)]
