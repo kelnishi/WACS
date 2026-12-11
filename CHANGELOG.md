@@ -1,5 +1,38 @@
 # Changelog
 
+## WACS 0.17.1 — instruction validation without a per-instruction context
+
+`Module.Validate()` calls each instruction's `Validate` directly. A
+FluentValidation context for an instruction or block is built only when a
+check fails, to report the failure with its property path. Validating a valid
+module is 3× to 10× faster once the validator is warm, and allocates about
+25× less.
+
+| Validation, warm (ms) | 0.17.0 | 0.17.1 | Allocation |
+|---|---:|---:|---|
+| `coremark.wasm` (34 KB, 49 functions) | 39.1 | 3.9 | 82 MB → 3 MB |
+| `wasm2wat.wasm` (9.4 MB, 2,874 functions) | 272 | 88 | 1,622 MB → 66 MB |
+| `wast2json.wasm` (11.8 MB, 3,125 functions) | 405 | 119 | 2,776 MB → 85 MB |
+
+| Validation, first call in a process (ms) | 0.17.0 | 0.17.1 |
+|---|---:|---:|
+| `fib.wasm` (242 B) | 62.9 | 58.6 |
+| `coremark.wasm` | 118 | 84 |
+| `wasm2wat.wasm` | 716 | 157 |
+| `wast2json.wasm` | 1,096 | 164 |
+
+Medians of five processes per cell on macOS arm64, net9.0 Release; warm is
+trials 3–6 of six in one process.
+
+* Failure output is unchanged. Every module in the WebAssembly 3.0 test suite
+  (5,835 binaries from 255 scripts, 2,563 of them invalid) produces the same
+  failures, property names and messages as 0.17.0, byte for byte.
+* `WasmValidationContext.PushSubContext`, `PopValidationContext` and
+  `InstructionValidator` keep their signatures and behavior.
+* The first validation in a process stays near 60 ms on a small module. That
+  time is FluentValidation and the section validators starting up, which this
+  release does not touch.
+
 ## WACS 0.17.0 / WACS.Cli 1.12.1 — register interpreter
 
 Set `WasmRuntime.UseRegisterInterpreter = true` before instantiating, or pass

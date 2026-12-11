@@ -33,7 +33,18 @@ namespace Wacs.Core.Validation
     public class WasmValidationContext : IWasmValidationContext
     {
         private static Stack<Value> _aside = new();
-        private readonly Stack<IValidationContext> _contextStack = new();
+        // The path from the module to the node being validated. A frame's
+        // FluentValidation context is only needed to report a failure or to run
+        // a rule-based validator, so instruction and block frames are pushed
+        // without one and get it on demand.
+        private readonly List<PathFrame> _path = new();
+
+        private struct PathFrame
+        {
+            public object Child;
+            public int Index;
+            public IValidationContext? Context;
+        }
 
         /// <summary>
         /// @Spec 3.1.1. Contexts
@@ -57,7 +68,7 @@ namespace Wacs.Core.Validation
             Tags = new TagsSpace(module);
 
             RootContext = rootContext;
-            _contextStack.Push(rootContext);
+            _path.Add(new PathFrame { Child = module, Index = -1, Context = rootContext });
         }
 
         private Frame ExecFrame { get; set; } = null!;
@@ -118,29 +129,68 @@ namespace Wacs.Core.Validation
 
         public void ValidateBlock(Block instructionBlock, int index = 0)
         {
-            var blockContext = PushSubContext(instructionBlock, index);
-            
-            var blockValidator = new Block.Validator();
-            var blockResult = blockValidator.Validate(blockContext);
-            foreach (var error in blockResult.Errors)
+            int depth = PushPath(instructionBlock, index);
+            try
             {
-                RootContext.AddFailure($"Block.{error.PropertyName}", error.ErrorMessage);
-            }
-
-            var instructionValidator = new InstructionValidator();
-            foreach (var (inst, instIdx) in instructionBlock.Instructions.Select((ib, i)=>(inst: ib, i)))
-            {
-                var subContext = PushSubContext(inst, instIdx);
-                var result = instructionValidator.Validate(subContext);
-                foreach (var error in result.Errors)
+                if (!ValidateBlockType(instructionBlock.BlockType))
                 {
-                    RootContext.AddFailure($"Block Instruction.{error.PropertyName}", error.ErrorMessage);
+                    var blockContext = ContextAt<Block>(depth);
+                    var blockResult = new Block.Validator().Validate(blockContext);
+                    foreach (var error in blockResult.Errors)
+                    {
+                        RootContext.AddFailure($"Block.{error.PropertyName}", error.ErrorMessage);
+                    }
                 }
-                
-                PopValidationContext();
+
+                int instIdx = 0;
+                foreach (var inst in instructionBlock.Instructions)
+                {
+                    var errors = ValidateInstruction(inst, instIdx++);
+                    if (errors == null) continue;
+                    foreach (var error in errors)
+                    {
+                        RootContext.AddFailure($"Block Instruction.{error.PropertyName}", error.ErrorMessage);
+                    }
+                }
             }
-            
-            PopValidationContext();
+            finally
+            {
+                PopPathTo(depth);
+            }
+        }
+
+        /// <summary>
+        /// Validates one instruction at <paramref name="index"/> of the sequence
+        /// being validated. Returns null when the instruction is valid, and the
+        /// failures otherwise.
+        /// </summary>
+        internal List<FluentValidation.Results.ValidationFailure>? ValidateInstruction(InstructionBase inst, int index)
+        {
+            int depth = PushPath(inst, index);
+            try
+            {
+                inst.Validate(this);
+                return null;
+            }
+            catch (ValidationException exc)
+            {
+                return ReportInstructionFailure(inst, depth, exc);
+            }
+            catch (NotImplementedException exc)
+            {
+                return ReportInstructionFailure(inst, depth, exc);
+            }
+            finally
+            {
+                PopPathTo(depth);
+            }
+        }
+
+        private List<FluentValidation.Results.ValidationFailure> ReportInstructionFailure(
+            InstructionBase inst, int depth, Exception exc)
+        {
+            var context = ContextAt<InstructionBase>(depth);
+            return new InstructionFailureReporter(exc).Validate(context).Errors;
         }
 
         public void ValidateCatches(CatchType[] catches)
@@ -210,13 +260,41 @@ namespace Wacs.Core.Validation
 
         public ValidationContext<T> PushSubContext<T>(T child, int index = -1)
             where T : class
+            => ContextAt<T>(PushPath(child, index));
+
+        public void PopValidationContext() => _path.RemoveAt(_path.Count - 1);
+
+        // Returns the new frame's position, for ContextAt and PopPathTo.
+        private int PushPath(object child, int index)
         {
-            var subctx = _contextStack.Peek().GetSubContext(child, index);
-            _contextStack.Push(subctx);
-            return subctx;
+            _path.Add(new PathFrame { Child = child, Index = index });
+            return _path.Count - 1;
         }
 
-        public void PopValidationContext() => _contextStack.Pop();
+        // Drops the frame at depth and anything a failed nested validation left above it.
+        private void PopPathTo(int depth) => _path.RemoveRange(depth, _path.Count - depth);
+
+        // The FluentValidation context for the frame at depth, typed for T.
+        // Frames below it get untyped contexts; only their property chain is read.
+        private ValidationContext<T> ContextAt<T>(int depth)
+            where T : class
+        {
+            int first = depth;
+            while (_path[first - 1].Context == null) first--;
+            for (int i = first; i < depth; i++)
+            {
+                var frame = _path[i];
+                frame.Context = _path[i - 1].Context!.GetSubContext(frame.Child, frame.Index);
+                _path[i] = frame;
+            }
+
+            var top = _path[depth];
+            if (top.Context is ValidationContext<T> existing) return existing;
+            var context = _path[depth - 1].Context!.GetSubContext((T)top.Child, top.Index);
+            top.Context = context;
+            _path[depth] = top;
+            return context;
+        }
 
         public void SetExecFrame(FunctionType funcType, ValType[] localTypes)
         {
@@ -261,23 +339,44 @@ namespace Wacs.Core.Validation
                         }
                         catch (ValidationException exc)
                         {
-                            string message = $"{exc.Message}";
-                            if (!exc.Message.StartsWith("Function["))
-                            {
-                                string path = ctx.PropertyPath;
-                                var (line, _) = ctx.GetValidationContext().ValidationModule.Repr.CalculateLine(path);
-                                message = $"line {line}: {message} in Instruction {inst.Op.GetMnemonic()}";
-                            }
-                            ctx.AddFailure(message);
-                            // throw new ValidationException(message);
+                            AddInstructionFailure(inst, ctx, exc);
                         }
                         catch (NotImplementedException exc)
                         {
-                            _ = exc;
-                            ctx.AddFailure($"WASM Instruction `{inst.Op.GetMnemonic()}` is not implemented.");
+                            AddInstructionFailure(inst, ctx, exc);
                         }
                     });
             }
+        }
+
+        // Reports a failure that an instruction's Validate already raised, from
+        // the instruction's own context so the property path matches.
+        private sealed class InstructionFailureReporter : AbstractValidator<InstructionBase>
+        {
+            public InstructionFailureReporter(Exception failure)
+            {
+                RuleFor(inst => inst)
+                    .Custom((inst, ctx) => AddInstructionFailure(inst, ctx, failure));
+            }
+        }
+
+        private static void AddInstructionFailure(
+            InstructionBase inst, ValidationContext<InstructionBase> ctx, Exception failure)
+        {
+            if (failure is NotImplementedException)
+            {
+                ctx.AddFailure($"WASM Instruction `{inst.Op.GetMnemonic()}` is not implemented.");
+                return;
+            }
+
+            string message = $"{failure.Message}";
+            if (!failure.Message.StartsWith("Function["))
+            {
+                string path = ctx.PropertyPath;
+                var (line, _) = ctx.GetValidationContext().ValidationModule.Repr.CalculateLine(path);
+                message = $"line {line}: {message} in Instruction {inst.Op.GetMnemonic()}";
+            }
+            ctx.AddFailure(message);
         }
     }
 }
