@@ -11,7 +11,7 @@ The probes are standalone. They do not reference `Wacs.Core`, and no solution in
 | Op count | How many dispatches does a register IR remove on CoreMark? | `wasmlib.py`, `instrument.py`, `analyze.py`, `run-wasi.js` |
 | Register VM | What throughput does a register IR reach with real handlers? | `regc.py`, `regvm/`, `run-minimal.js` |
 
-The CoreMark modules (`coremark.wasm`, `coremark-minimal.wasm`) are not tracked in this repository; pass their paths.
+The probes take the path of a CoreMark module. `Wacs.Bench/coremark` holds a WASI build and a minimal build.
 
 ## Dispatch floor
 
