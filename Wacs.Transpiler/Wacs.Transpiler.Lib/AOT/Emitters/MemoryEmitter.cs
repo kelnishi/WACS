@@ -234,7 +234,7 @@ namespace Wacs.Transpiler.AOT.Emitters
     /// <summary>
     /// Static helper methods called by transpiled code for memory access.
     /// These handle bounds checking and byte-level access, keeping the
-    /// emitted IL simple. Performance-sensitive paths can be inlined later.
+    /// emitted IL simple. The scalar helpers inline into their call sites.
     /// </summary>
     public static class MemoryHelpers
     {
@@ -242,10 +242,15 @@ namespace Wacs.Transpiler.AOT.Emitters
         private static void BoundsCheck(MemoryInstance mem, long ea, int width)
         {
             if (ea < 0 || ea + width > (long)mem.ByteLength)
-                throw new TrapException("out of bounds memory access");
+                ThrowOutOfBounds();
         }
 
+        // Unattributed so the JIT can see that the call never returns when it
+        // inlines BoundsCheck; the inlined check is then a compare and a cold branch.
+        private static void ThrowOutOfBounds() => throw new TrapException("out of bounds memory access");
+
         // === i32 loads ===
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int LoadI32(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -253,20 +258,23 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<int>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int LoadI32_8S(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
             BoundsCheck(mem, ea, 1);
-            return (sbyte)mem.AsSpan((nuint)ea, 1)[0];
+            return (sbyte)mem.RefAs<byte>((nuint)ea);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int LoadI32_8U(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
             BoundsCheck(mem, ea, 1);
-            return mem.AsSpan((nuint)ea, 1)[0];
+            return mem.RefAs<byte>((nuint)ea);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int LoadI32_16S(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -274,6 +282,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<short>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static int LoadI32_16U(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -282,6 +291,7 @@ namespace Wacs.Transpiler.AOT.Emitters
         }
 
         // === i64 loads ===
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -289,20 +299,23 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<long>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64_8S(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
             BoundsCheck(mem, ea, 1);
-            return (sbyte)mem.AsSpan((nuint)ea, 1)[0];
+            return (sbyte)mem.RefAs<byte>((nuint)ea);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64_8U(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
             BoundsCheck(mem, ea, 1);
-            return mem.AsSpan((nuint)ea, 1)[0];
+            return mem.RefAs<byte>((nuint)ea);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64_16S(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -310,6 +323,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<short>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64_16U(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -317,6 +331,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<ushort>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64_32S(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -324,6 +339,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<int>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static long LoadI64_32U(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -332,6 +348,7 @@ namespace Wacs.Transpiler.AOT.Emitters
         }
 
         // === float loads ===
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float LoadF32(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -339,6 +356,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             return Unsafe.ReadUnaligned<float>(ref mem.RefAs<byte>((nuint)ea));
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static double LoadF64(MemoryInstance mem, int addr, long offset)
         {
             long ea = (uint)addr + offset;
@@ -347,6 +365,7 @@ namespace Wacs.Transpiler.AOT.Emitters
         }
 
         // === i32 stores ===
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI32(MemoryInstance mem, int addr, long offset, int value)
         {
             long ea = (uint)addr + offset;
@@ -354,13 +373,15 @@ namespace Wacs.Transpiler.AOT.Emitters
             Unsafe.WriteUnaligned(ref mem.RefAs<byte>((nuint)ea), value);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI32_8(MemoryInstance mem, int addr, long offset, int value)
         {
             long ea = (uint)addr + offset;
             BoundsCheck(mem, ea, 1);
-            mem.AsSpan((nuint)ea, 1)[0] = (byte)value;
+            mem.RefAs<byte>((nuint)ea) = (byte)value;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI32_16(MemoryInstance mem, int addr, long offset, int value)
         {
             long ea = (uint)addr + offset;
@@ -369,6 +390,7 @@ namespace Wacs.Transpiler.AOT.Emitters
         }
 
         // === i64 stores ===
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI64(MemoryInstance mem, int addr, long offset, long value)
         {
             long ea = (uint)addr + offset;
@@ -376,13 +398,15 @@ namespace Wacs.Transpiler.AOT.Emitters
             Unsafe.WriteUnaligned(ref mem.RefAs<byte>((nuint)ea), value);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI64_8(MemoryInstance mem, int addr, long offset, long value)
         {
             long ea = (uint)addr + offset;
             BoundsCheck(mem, ea, 1);
-            mem.AsSpan((nuint)ea, 1)[0] = (byte)value;
+            mem.RefAs<byte>((nuint)ea) = (byte)value;
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI64_16(MemoryInstance mem, int addr, long offset, long value)
         {
             long ea = (uint)addr + offset;
@@ -390,6 +414,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             Unsafe.WriteUnaligned(ref mem.RefAs<byte>((nuint)ea), (short)value);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreI64_32(MemoryInstance mem, int addr, long offset, long value)
         {
             long ea = (uint)addr + offset;
@@ -398,6 +423,7 @@ namespace Wacs.Transpiler.AOT.Emitters
         }
 
         // === float stores ===
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreF32(MemoryInstance mem, int addr, long offset, float value)
         {
             long ea = (uint)addr + offset;
@@ -405,6 +431,7 @@ namespace Wacs.Transpiler.AOT.Emitters
             Unsafe.WriteUnaligned(ref mem.RefAs<byte>((nuint)ea), value);
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void StoreF64(MemoryInstance mem, int addr, long offset, double value)
         {
             long ea = (uint)addr + offset;
