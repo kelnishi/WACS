@@ -94,6 +94,17 @@ namespace Wacs.Transpiler.Test
         [ClassData(typeof(TranspilerTestDefinitions))]
         public void RunWastAotTranspiled(WastJson file) => RunSpecFile(file, null);
 
+        // Both optimizations off: the per-access helper path, which modules outside
+        // the view scope use under either setting, and a guard on every function.
+        [Theory]
+        [ClassData(typeof(TranspilerTestDefinitions))]
+        public void RunWastAotTranspiledWithOptimizationsOff(WastJson file) =>
+            RunSpecFile(file, new TranspilerOptions
+            {
+                MemoryViews = MemoryViewMode.Off,
+                ElideLeafStackGuards = false,
+            });
+
         [Theory]
         [ClassData(typeof(TranspilerTestDefinitions))]
         public void RunWastAotTranspiledWithMemoryViews(WastJson file) =>

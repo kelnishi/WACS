@@ -116,20 +116,37 @@ For WASI Preview 2 host wiring, the natural pairing is
   `--max-fn-size`, `--data-storage {compressed | raw | static}`,
   `EmissionTarget.{Auto | Standard | AotLinked}`
 
+## Stack guards
+
+Each transpiled function checks the remaining stack at entry and throws
+`WasmRuntimeException` ("call stack exhausted") before the CLR's unrecoverable
+`StackOverflowException` can fire. Small leaf functions carry no check: a body
+of numeric, local, global, control and scalar memory instructions, with at most
+64 parameters and locals, calls nothing, so it cannot extend a recursion, and
+each of its callers checks the stack at its own entry. Set
+`TranspilerOptions.ElideLeafStackGuards` to `false` to guard every function.
+
 ## Reusing scalar memory views
 
-Consider enabling this option for hot loops that read or write several fields
-of each C struct in linear memory. The default scalar helpers look up the
-memory instance and select its managed or native backing for every load and
-store. The cache lets those accesses share one lookup while the backing is valid.
+Hot loops that read or write several fields of each C struct in linear memory
+spend most of their time finding the memory. The per-access scalar helpers look
+up the memory instance and select its managed or native backing for every load
+and store. The cache lets those accesses share one lookup while the backing is valid.
 
-Set `TranspilerOptions.MemoryViews` to `MemoryViewMode.Cached` or pass `--memory-views cached`
-when transpiling. The default is `MemoryViewMode.Off` (`--memory-views off`). The cache applies to scalar loads and
-stores in modules with one defined, unshared wasm32 memory. With either setting,
-an access that crosses the end of linear memory traps before reading or writing any bytes.
-The host must serialize external memory growth, rebinding and disposal with guest
-execution. Synchronous, reentrant host callbacks can grow or replace the memory.
-Saved assemblies generated with this option require `WACS.Transpiler.Lib` 0.14.0 or later.
+`TranspilerOptions.MemoryViews` defaults to `MemoryViewMode.Cached`
+(`--memory-views cached`). The cache applies to scalar loads and stores in
+modules with one defined, unshared wasm32 memory; every other module uses the
+per-access helpers. With either setting, an access that crosses the end of
+linear memory traps before reading or writing any bytes.
+
+A cached view is valid only while nothing outside the guest changes the memory
+during guest execution, so the host must serialize external memory growth,
+rebinding and disposal with guest execution. Synchronous, reentrant host
+callbacks can grow or replace the memory, because the guest reacquires its view
+after every call that leaves transpiled code. A host that changes the memory
+from another thread while the guest runs sets `MemoryViewMode.Off`
+(`--memory-views off`). Saved assemblies generated with cached views require
+`WACS.Transpiler.Lib` 0.14.0 or later.
 
 The emitter captures the backing at the first access that needs it. Direct local
 calls can reuse it when their transitive callees preserve memory. Imports,

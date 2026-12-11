@@ -115,12 +115,19 @@ namespace Wacs.Transpiler.AOT
 
         /// <summary>
         /// Reuse a checked linear-memory view across scalar accesses in a module
-        /// with one defined, unshared wasm32 memory. Disabled by default.
+        /// with one defined, unshared wasm32 memory. Enabled by default; any other
+        /// module uses the per-access helpers under either setting.
         /// Both settings check the full byte range of each access before touching memory.
-        /// The host must serialize external growth, disposal and rebinding with guest execution.
-        /// A synchronous host callback may grow or replace memory on its own thread.
+        /// <para>
+        /// Host contract for <see cref="MemoryViewMode.Cached"/>: the host must
+        /// serialize external growth, disposal and rebinding of the memory with guest
+        /// execution. A synchronous host callback may grow or replace memory on the
+        /// guest's own thread, because the guest reacquires its view after every call
+        /// that leaves transpiled code. A host that changes the memory from another
+        /// thread while the guest runs must set <see cref="MemoryViewMode.Off"/>.
+        /// </para>
         /// </summary>
-        public MemoryViewMode MemoryViews { get; set; } = MemoryViewMode.Off;
+        public MemoryViewMode MemoryViews { get; set; } = MemoryViewMode.Cached;
 
         /// <summary>
         /// Custom lowering for the address computation of cached scalar accesses.
@@ -130,6 +137,15 @@ namespace Wacs.Transpiler.AOT
         /// See <see cref="IMemoryViewStrategy"/> for the safety contract.
         /// </summary>
         public IMemoryViewStrategy? MemoryViewStrategy { get; set; }
+
+        /// <summary>
+        /// Omit the entry stack guard from small leaf functions: bodies of numeric,
+        /// local, global, control and scalar memory instructions with at most 64
+        /// parameters and locals. Such a function calls nothing, so it cannot extend
+        /// a recursion, and each of its callers checks the stack at its own entry.
+        /// Set to false to guard every function.
+        /// </summary>
+        public bool ElideLeafStackGuards { get; set; } = true;
 
         // Test instrumentation: emit a backing-identity check at every cached access.
         internal bool VerifyMemoryViews { get; set; }

@@ -236,10 +236,10 @@ namespace Wacs.Console.Verbs
             + "(--engine transpiler only).")]
         public bool NoTailCalls { get; set; }
 
-        [Option("memory-views", Default = "off", HelpText =
+        [Option("memory-views", Default = "cached", HelpText =
             "Scalar memory access: off | cached. For cached views, serialize external growth, "
             + "rebinding and disposal with guest execution.")]
-        public string MemoryViews { get; set; } = "off";
+        public string MemoryViews { get; set; } = "cached";
         internal MemoryViewMode ParsedMemoryViews { get; set; }
 
         [Option("max-fn-size", Default = 0, HelpText =

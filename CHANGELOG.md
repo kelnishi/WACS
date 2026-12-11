@@ -1,6 +1,6 @@
 # Changelog
 
-## WACS 0.17.0 / WACS.Cli 1.11.2 — register interpreter
+## WACS 0.17.0 / WACS.Cli 1.12.1 — register interpreter
 
 Set `WasmRuntime.UseRegisterInterpreter = true` before instantiating, or pass
 `wacs run --register`, to run functions as register code. It generates no code
@@ -42,6 +42,40 @@ Two fixes apply to every interpreter:
   `i64.trunc_f64_u` trap with integer overflow for a value at or above 2^64.
   They threw `FormatException`.
 * `memory.grow` fails for a delta of 2^31 pages or more. It shrank the memory.
+
+## WACS.Transpiler.Lib 0.16.0 / WACS.Cli 1.12.0 / WACS.Transpiler 0.5.0
+
+`TranspilerOptions.MemoryViews` defaults to `MemoryViewMode.Cached`, and
+`--memory-views` defaults to `cached` on `wacs run`, `wacs build`, `wacs aot`
+and `wasm-transpile`. Cached views apply to modules with one defined, unshared
+wasm32 memory. The host must serialize external memory growth, rebinding and
+disposal with guest execution; synchronous host callbacks can grow or replace
+the memory. A host that changes the memory from another thread while the guest
+runs sets `MemoryViewMode.Off` or passes `--memory-views off`.
+
+Small leaf functions are emitted without the entry stack guard: a body of
+numeric, local, global, control and scalar memory instructions with at most 64
+parameters and locals. Set `TranspilerOptions.ElideLeafStackGuards` to `false`
+to guard every function. Guarded functions call
+`StackGuard.ThrowStackExhausted()`.
+
+The per-access scalar helpers (`MemoryHelpers.Load*` / `Store*`), which modules
+outside the view scope use, inline into their call sites.
+
+CoreMark on Apple silicon with .NET 9, medians of seven runs, in iterations per
+second:
+
+| | 0.15.0 | 0.16.0 | Change |
+|---|---:|---:|---:|
+| JIT, default options | 13,018 | 21,668 | +66% |
+| NativeAOT, default options | 8,847 | 22,006 | +149% |
+| JIT, `--memory-views off` | 13,018 | 13,465 | +3% |
+| NativeAOT, `--memory-views off` | 8,847 | 12,049 | +36% |
+| JIT, `--memory-views cached` | 21,109 | 21,668 | +3% |
+| NativeAOT, `--memory-views cached` | 20,272 | 22,006 | +9% |
+
+Regenerate saved modules to pick up the new defaults and deploy them with
+`WACS.Transpiler.Lib` 0.16.0 or later.
 
 ## WACS.Transpiler.Lib 0.15.0 / WACS.Cli 1.11.1 / WACS.Transpiler 0.4.1
 
