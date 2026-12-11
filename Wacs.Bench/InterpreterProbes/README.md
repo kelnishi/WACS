@@ -1,0 +1,76 @@
+# Interpreter probes
+
+Three experiments that bound how fast a WACS interpreter can run without runtime code generation. Each answers one
+question, and `docs/interpreter-10x-brief.md` builds its targets on the answers.
+
+The probes are standalone. They do not reference `Wacs.Core`, and no solution includes them.
+
+| Probe | Question | Files |
+|---|---|---|
+| Dispatch floor | What does one dispatch cost in each dispatch technique? | `dispatch/` |
+| Op count | How many dispatches does a register IR remove on CoreMark? | `wasmlib.py`, `instrument.py`, `analyze.py`, `run-wasi.js` |
+| Register VM | What throughput does a register IR reach with real handlers? | `regc.py`, `regvm/`, `run-minimal.js` |
+
+The CoreMark modules (`coremark.wasm`, `coremark-minimal.wasm`) are not tracked in this repository; pass their paths.
+
+## Dispatch floor
+
+`gen.py` writes `Gen.cs`: 64 opcodes that each run `fp[slot] += constant`, in six dispatch styles. `Main.cs` times
+400M dispatches per cell over opcode sequences of four lengths, because the indirect-branch predictor decides the
+result more than the technique does.
+
+```bash
+cd dispatch && python3 gen.py && dotnet build -c Release && dotnet bin/Release/net8.0/probe.dll
+```
+
+Tail-call dispatch uses `tail. calli`, which C# cannot express, so InlineIL.Fody weaves it at build time.
+
+## Op count
+
+`instrument.py` adds an `i64` counter global at every basic-block leader and exports it. `run-wasi.js` runs the
+instrumented module under Node and writes the counters. `analyze.py` replays them through a counting-only register
+lowering and reports executed ops per CoreMark iteration for three fusion tiers.
+
+```bash
+python3 instrument.py coremark.wasm coremark.instr.wasm
+node run-wasi.js coremark.instr.wasm counts.json
+python3 analyze.py coremark.wasm counts.json 511110
+```
+
+The last argument is the number of iterations the run executed. CoreMark reports the timed iterations; the calibration
+passes add 111,110 more.
+
+## Register VM
+
+`regc.py` compiles `coremark-minimal.wasm` to a register IR (`prog.bin`) and writes the handlers (`Gen.cs`) for a
+switch loop and for tail-call threading. `regvm/Main.cs` loads and runs it.
+
+```bash
+cd regvm && python3 ../regc.py coremark-minimal.wasm && dotnet build -c Release
+dotnet bin/Release/net8.0/regvm.dll switch prog.bin    # or: tail, count
+```
+
+A third argument scripts the clock (`20000` advances it 20 s per call), which fixes the iteration count. With it, the
+return value and the SHA-256 of linear memory match `node run-minimal.js coremark-minimal.wasm 20000`.
+
+For NativeAOT: `dotnet publish -c Release -r osx-arm64 -p:PublishAot=true -o aot`.
+
+The compiler covers the 56 opcodes this module uses, one memory and one host import. It has no call-depth check, gas
+limit, exception unwinding or reference-typed slots.
+
+## Results
+
+Measured on one Apple-silicon Mac in one session, .NET 8, tiered compilation off for the probes.
+
+| Measurement | Result |
+|---|---|
+| Switch dispatch, predictable opcodes | 1.25 ns |
+| Tail-call dispatch, predictable opcodes | 0.65–1.25 ns |
+| Function-pointer call loop | 1.75–2.4 ns |
+| Virtual call | 2.0 ns |
+| Any technique, unpredictable opcodes | 5–7 ns |
+| CoreMark stack instructions per iteration | 803,845 (743,142 without `block`/`loop`/`end`/`nop`) |
+| CoreMark register ops per iteration | 311,401 predicted, about 312,000 executed |
+| Register VM, switch loop | 1,900–2,060 iter/s (JIT), 2,015 (NativeAOT) |
+| Register VM, tail-threaded | 2,170–2,450 iter/s (JIT), 2,638 (NativeAOT) |
+| `Wacs.Core` 0.16.14 on the same module | 209 polymorphic, 369 `--switch`, 396 `--switch --super` |
