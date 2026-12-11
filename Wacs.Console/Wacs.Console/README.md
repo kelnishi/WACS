@@ -228,6 +228,8 @@ wacs run app.wasm --bind ./MyGameHost.dll
 | `--stats <detail>` | None | `None\|Total\|Instruction\|Function`. |
 | `--super` | off | Super-instruction fusion (interpreter only). |
 | `--switch` | off | Source-generated switch runtime (interpreter only). |
+| `--register` | off | Register interpreter: the fastest interpreter, with no runtime code generation. Functions it does not cover run on the switch runtime. Implies `--switch`. |
+| `--register-dispatch <mode>` | `switch` | `switch` (one switch loop) or `tail` (tail-threaded handlers, faster on CoreCLR and NativeAOT). Requires `--register`. |
 | `--simd` | scalar | `--engine transpiler` SIMD strategy: interpreter \| scalar \| intrinsics. |
 | `--no-tail-calls` | off | `--engine transpiler` only. |
 | `--memory-views <mode>` | `off` | `off` or `cached`. Cached views avoid repeated memory lookups for checked scalar loads and stores on one defined, unshared wasm32 memory. Requires `--engine transpiler`. |

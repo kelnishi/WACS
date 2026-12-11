@@ -629,6 +629,34 @@ Architectural details live in
 The polymorphic runtime remains the canonical path; the switch runtime is
 a parallel back-end on top of the same parse/validate/link pipeline.
 
+### Register Interpreter
+
+The fastest way to run WebAssembly on WACS without generating code at run time. Each function is
+lowered at instantiation from stack code to register code: operands live in untagged 64-bit slots,
+`local.get` and constants become operands of the instruction that consumes them, and a comparison
+fuses with the branch that tests it. CoreMark runs 5× to 7× faster than on the switch runtime
+(see [Expected Runtime Performance](#expected-runtime-performance)).
+
+```csharp
+var runtime = new WasmRuntime();
+runtime.UseRegisterInterpreter = true;                       // also turns on UseSwitchRuntime
+runtime.RegisterDispatch = RegisterDispatch.TailThreaded;    // (optional) default is RegisterDispatch.Switch
+
+var modInst = runtime.InstantiateModule(module);             // must happen AFTER the flags are set
+```
+
+Coverage is per function. A function that uses reference types, GC, exceptions, SIMD, atomics,
+tail calls, table instructions, or a memory other than an unshared 32-bit memory 0 runs on the
+switch runtime, and calls cross between the two in both directions. The whole WebAssembly 3.0
+test suite passes in both dispatch modes.
+
+| `RegisterDispatch` | Dispatch | Where it applies |
+|---|---|---|
+| `Switch` | One source-generated `switch` loop. | Every target, including `netstandard2.1` hosts such as Unity IL2CPP. |
+| `TailThreaded` | One method per op, chained with `tail. calli`. | `net8.0` and later, on CoreCLR and NativeAOT. The `netstandard2.1` build runs the switch loop for either setting. |
+
+Design and measurements live in [`docs/register-interpreter.md`](docs/register-interpreter.md).
+
 ### AOT Transpiler (`WACS.Transpiler`)
 Super-instruction threading squeezes more out of the interpreter, but each WASM instruction still goes through a dispatch
 layer. The `WACS.Transpiler` package takes the next step: it *compiles* the module into a real .NET assembly at
@@ -683,6 +711,25 @@ compiled to WASM with `clang -O3` via emscripten — through each mode.
 | `wacs build` pre-compiled `.dll` loaded via `TranspiledModuleLoader` | 17 552 | **50.9%** |
 | Native `clang -O3` (same C source, no wasm) | 34 488 | 100% |
 
+The register interpreter, measured in one session with the other interpreter
+modes on an arm64 Mac (medians of three runs; `×` is relative to
+`--switch --super`):
+
+| Mode | CoreMark iter/s, CoreCLR JIT | × | CoreMark iter/s, NativeAOT | × |
+|---|---:|---:|---:|---:|
+| Polymorphic interpreter | 207 | 0.55 | 188 | 0.51 |
+| `--super` | 255 | 0.67 | 257 | 0.70 |
+| `--switch` | 354 | 0.94 | 346 | 0.94 |
+| `--switch --super` | 378 | 1.00 | 369 | 1.00 |
+| `--register` | 1 983 | **5.2** | 1 989 | **5.4** |
+| `--register --register-dispatch tail` | 2 357 | **6.2** | 2 629 | **7.1** |
+
+Recursive `fib(35)` takes 3 580 ms on `--switch --super` and 357–376 ms on
+the register interpreter, about 10× faster. The `netstandard2.1` build of
+`Wacs.Core` reaches 1 963 iter/s on CoreMark with `--register`. Full tables
+and the commands that produce them are in
+[`docs/register-interpreter.md`](docs/register-interpreter.md#measurements).
+
 Ballpark comparison to other WASM runtimes on the same workload (not
 measured on this machine — pulled from published numbers; treat as
 positioning, not apples-to-apples):
@@ -690,7 +737,7 @@ positioning, not apples-to-apples):
 - **WACS AOT (`--engine transpiler`) ≈ WAMR "fast JIT" / Wasmer.**
   AOT-class wasm runtimes typically land at 50–70% of native C on
   CoreMark; WACS's 51% is in that band.
-- **WACS interpreter modes (274–385 iter/s) are slower than Wasm3**
+- **The polymorphic and switch interpreter modes (274–385 iter/s) are slower than Wasm3**
   (typically 4–6 k iter/s on M-series). Wasm3 is heavily tuned for
   CoreMark-like tight loops; WACS's interpreter prioritises Unity
   AOT compatibility and WASM 3.0 spec completeness over interpreter
@@ -711,8 +758,12 @@ positioning, not apples-to-apples):
   ship the `.dll`, load it at runtime with `WACS.Transpiler.Lib`'s
   `TranspiledModuleLoader`. Same AOT speed, no `Reflection.Emit`
   dependency at runtime.
+- **AOT-only target that must load `.wasm` at run time?** — use
+  `wacs run --register`, with `--register-dispatch tail` on CoreCLR or
+  NativeAOT. No runtime codegen, and 5–7× the switch runtime on
+  CoreMark. It uses `unsafe` pointer code and unmanaged memory.
 - **Locked-down / policy-reviewed target, can't ship a pre-compiled
-  `.dll`?** — use `wacs run --switch --super`. Build-time source-gen
+  `.dll` and can't allow `unsafe` code?** — use `wacs run --switch --super`. Build-time source-gen
   + `System.Runtime.CompilerServices.Unsafe` intrinsics only, no
   runtime codegen, no `unsafe` keyword blocks. ~1.4× over the
   polymorphic baseline.
@@ -771,6 +822,12 @@ wacs run --switch Wacs.Console/Wacs.Console/Data/coremark.wasm
 # Switch runtime + bytecode-stream super-instruction fuser
 wacs run --switch --super Wacs.Console/Wacs.Console/Data/coremark.wasm
 
+# Register interpreter (switch-loop dispatch)
+wacs run --register Wacs.Console/Wacs.Console/Data/coremark.wasm
+
+# Register interpreter, tail-threaded dispatch
+wacs run --register --register-dispatch tail Wacs.Console/Wacs.Console/Data/coremark.wasm
+
 # AOT transpile in-process and run through the JITted code
 wacs run --engine transpiler Wacs.Console/Wacs.Console/Data/coremark.wasm
 
@@ -793,6 +850,8 @@ wacs run --call fib Wacs.Bench/Wacs.Bench/fib.wasm -- 10
 | *(default)* | Polymorphic virtual-dispatch interpreter. Baseline, canonical. |
 | `--super` | Enable super-instruction fusion on whichever runtime ends up executing — the polymorphic block-level rewriter, and (when paired with `--switch`) the switch runtime's bytecode-stream fuser. |
 | `--switch` | Source-generated monolithic-switch interpreter. Build-time code generation (Roslyn) + `System.Runtime.CompilerServices.Unsafe` intrinsics — see note below. |
+| `--register` | Register interpreter, the fastest mode with no runtime codegen. Functions it does not cover run on the switch runtime. Implies `--switch` — see note below. |
+| `--register-dispatch {switch\|tail}` | Dispatch for `--register`: one switch loop (default) or tail-threaded handlers. |
 | `--engine transpiler` | AOT transpile the **WASM module** to .NET IL and run through the generated code. Requires `Reflection.Emit` at runtime — see note below. |
 | `--simd {scalar\|intrinsics\|interpreter}` | SIMD strategy for the transpiler engine. |
 | `--no-tail-calls` | Drop the CIL `tail.` prefix on the transpiler engine (debugging only). |
@@ -908,6 +967,22 @@ interpreter's host-function machinery.
 > modes are pure managed code with no source-gen and no Unsafe usage —
 > pick those if you need the most conservative surface. Expect ~25–40%
 > lower throughput vs `--switch --super` on compute-bound workloads.
+
+> **`--register` notes for restrictive targets.** The register
+> interpreter uses no runtime codegen either, and its dispatchers come
+> from the same build-time source generator. It differs from `--switch`
+> in three ways a policy review may ask about:
+>
+> 1. **`unsafe` pointer code.** Instructions and registers are read
+>    through raw pointers (`ulong*`), and linear-memory accesses are
+>    bounds-checked in the interpreter's own code.
+> 2. **Unmanaged memory.** Each `ExecContext` allocates its register
+>    file with `Marshal.AllocHGlobal` (2 MB by default, sized by
+>    `RuntimeAttributes.RegisterFileSlots`).
+> 3. **`tail. calli` in tail-threaded dispatch.** `net8.0` builds of
+>    `Wacs.Core` contain function-pointer tail calls, woven at build
+>    time by InlineIL.Fody. They run only when `RegisterDispatch` is
+>    `TailThreaded`; the `netstandard2.1` build does not contain them.
 
 ## WebAssembly Text Format (WAT / WAST)
 

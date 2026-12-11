@@ -1,7 +1,7 @@
 # Interpreter probes
 
 Three experiments that bound how fast a WACS interpreter can run without runtime code generation. Each answers one
-question, and `docs/interpreter-10x-brief.md` builds its targets on the answers.
+question, and `docs/register-interpreter.md` describes the interpreter built on the answers.
 
 The probes are standalone. They do not reference `Wacs.Core`, and no solution includes them.
 
