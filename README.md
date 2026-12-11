@@ -624,9 +624,10 @@ The transpiler is spec-equivalent to the interpreter on the WebAssembly 3.0 test
 
 ### Expected Runtime Performance
 
-One table covers every way to run a module, so the rows can be compared directly. Each row runs the same CoreMark
-source, built by the same compiler: `Wacs.Bench/coremark/coremark-wasi.wasm` for the WebAssembly rows and
-`coremark-native` for the baseline ([`Wacs.Bench/coremark`](Wacs.Bench/coremark/README.md) has the build).
+These figures say what throughput to expect from each way of running a module. Every row is the same CoreMark source
+built by the same compiler, so the rows compare directly. The WebAssembly rows run
+`Wacs.Bench/coremark/coremark-wasi.wasm`; the native baseline is `coremark-native`.
+[`Wacs.Bench/coremark`](Wacs.Bench/coremark/README.md) builds both.
 
 <img src="docs/images/coremark-throughput.svg" alt="CoreMark throughput of WACS modes compared with native code, wasmtime and wasm3" width="820">
 
