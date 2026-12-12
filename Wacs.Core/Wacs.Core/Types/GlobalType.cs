@@ -14,7 +14,6 @@
 
 using System;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Validation;
 
@@ -125,8 +124,8 @@ namespace Wacs.Core.Types
         {
             public Validator() {
                 // @Spec 3.2.6.1. mut valtype
-                RuleFor(gt => gt.Mutability).IsInEnum();
-                RuleFor(gt => gt.ContentType)
+                RuleFor("Mutability", gt => gt.Mutability).IsInEnum();
+                RuleFor("ContentType", gt => gt.ContentType)
                     .Must((gtype, vtype, ctx) => vtype.Validate(ctx.GetValidationContext().Types))
                     .WithMessage(gt => $"GlobalType had invalid ContentType {gt.ContentType}");
             }

@@ -15,7 +15,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
 using Wacs.Core.Validation;
@@ -122,10 +121,10 @@ namespace Wacs.Core.Types
         {
             public Validator()
             {
-                RuleForEach(f => f.ParameterTypes.Types)
+                RuleForEach("ParameterTypes.Types", f => f.ParameterTypes.Types)
                     .Must((_, pt, ctx) => pt.Validate(ctx.GetValidationContext().Types))
                     .WithMessage(f => $"FunctionType had invalid parameter types:{f}");
-                RuleForEach(f => f.ResultType.Types)
+                RuleForEach("ResultType.Types", f => f.ResultType.Types)
                     .Must((_, pt, ctx) => pt.Validate(ctx.GetValidationContext().Types))
                     .WithMessage(f => $"FunctionType had invalid result types:{f}");
             }

@@ -15,7 +15,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Attributes;
 using Wacs.Core.Instructions;
 using Wacs.Core.OpCodes;
@@ -180,10 +179,10 @@ namespace Wacs.Core
                 public Validator()
                 {
                     // @Spec 3.4.1.1
-                    RuleFor(func => func.TypeIndex)
+                    RuleFor("TypeIndex", func => func.TypeIndex)
                         .Must((_, index, ctx) =>
                             ctx.GetValidationContext().Types.Contains(index));
-                    RuleFor(func => func)
+                    RuleForSelf()
                         .Custom((func, ctx) =>
                         {
                             var vContext = ctx.GetValidationContext();

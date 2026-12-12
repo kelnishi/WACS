@@ -5,12 +5,12 @@
 //
 //     http://www.apache.org/licenses/LICENSE-2.0
 
+using Wacs.Core.Validation;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.ComponentModel.Runtime.Parser;
 using Wacs.Core;
 using Wacs.Core.Runtime;

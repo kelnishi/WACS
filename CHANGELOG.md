@@ -1,5 +1,50 @@
 # Changelog
 
+## WACS 0.18.0 / WACS.Cli 1.12.2 — validation without FluentValidation
+
+`Wacs.Core` validates modules with its own rule types and has no
+FluentValidation dependency. The first validation in a process takes 24 ms on
+a small module, against 60 ms, because no rule compiles an expression tree.
+
+**Breaking:** `Module.Validate()` returns `Wacs.Core.Validation.ValidationResult`,
+and failed checks throw `Wacs.Core.Validation.ValidationException`. The types
+keep the member names a consumer reads (`IsValid`, `Errors`, `PropertyName`,
+`ErrorMessage`, `Severity`), so most code changes one line: replace
+`using FluentValidation;` with `using Wacs.Core.Validation;`.
+
+| Validation (ms) | 0.17.0 | 0.17.1 | 0.18.0 |
+|---|---:|---:|---:|
+| `fib.wasm` (242 B), first call | 60.2 | 58.3 | 24.5 |
+| `HelloWorld.wasm` (1.2 KB), first call | 70.8 | 70.1 | 26.8 |
+| `coremark.wasm` (34 KB), first call | 120 | 82.6 | 37.8 |
+| `wasm2wat.wasm` (9.4 MB), first call | 655 | 148 | 93.9 |
+| `wast2json.wasm` (11.8 MB), first call | 1,074 | 164 | 105 |
+| `fib.wasm`, warm | 0.50 | 0.29 | 0.07 |
+| `coremark.wasm`, warm | 39.1 | 3.9 | 3.6 |
+| `wasm2wat.wasm`, warm | 277 | 89 | 67 |
+| `wast2json.wasm`, warm | 421 | 118 | 85 |
+
+Medians of five processes per cell on macOS arm64, net9.0 Release; warm is
+trials 3–6 of six in one process.
+
+* **`Validation/Rules.cs`** holds the rule types: `AbstractValidator<T>`,
+  `RuleBuilder`, `ValidationContext<T>`, `PropertyChain`, `ValidationResult`,
+  `ValidationFailure`, `ValidationException` and `Severity`.
+* **Validators keep their declarative form.** A rule names the path segment
+  its failures report, then the property: `RuleFor("TypeIndex", func =>
+  func.TypeIndex).Must(...)`. `RuleForSelf()` declares a rule for the whole
+  instance, and `RuleForEach` one that runs per element. `Must`, `Custom`,
+  `IsInEnum`, `SetValidator`, `SetInheritanceValidator`, `When`, `WithMessage`
+  and `OverridePropertyName` are the checks and modifiers.
+* **Failure output is unchanged.** Every binary generated from the WebAssembly
+  3.0 test suite (5,835 from 255 scripts, 2,563 of them invalid) produces the
+  same failures, property names, messages, `ValidationResult.ToString()` and
+  `ValidateAndThrow` exception message as 0.17.0, byte for byte.
+* **Unity and other manual installs** need `Wacs.Core.dll` and
+  `Microsoft.Extensions.ObjectPool.dll`; `FluentValidation.dll` is not used.
+* `WACS.Cli` 1.12.2 reads validation results through the new types. Its
+  behavior and output are the same.
+
 ## WACS 0.17.1 — instruction validation without a per-instruction context
 
 `Module.Validate()` calls each instruction's `Validate` directly. A

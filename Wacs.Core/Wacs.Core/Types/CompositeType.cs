@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Validation;
 
@@ -67,7 +66,7 @@ namespace Wacs.Core.Types
         {
             public Validator()
             {
-                RuleFor(ct => ct)
+                RuleForSelf()
                     .Custom((ct, ctx) =>
                     {
                         var vContext = ctx.GetValidationContext();
