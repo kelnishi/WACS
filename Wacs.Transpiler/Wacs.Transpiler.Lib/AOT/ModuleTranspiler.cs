@@ -210,15 +210,21 @@ namespace Wacs.Transpiler.AOT
             _exportsInterface = ResolveType(_exportsInterface);
             _importsInterface = ResolveType(_importsInterface);
 
+            // Loaded methods of each declaring type, keyed by name and parameter
+            // signature, and the loaded method already found for each emitted one.
+            // A module's functions share one declaring type, so listing that type's
+            // methods per lookup is quadratic in the function count. Both live for
+            // this remap only.
+            var loadedByType = new Dictionary<Type, Dictionary<string, MethodInfo>>();
+            var resolved = new Dictionary<MethodInfo, MethodInfo>();
+
             for (int i = 0; i < _methods.Length; i++)
-                _methods[i] = ResolveMethod(_methods[i])!;
+                _methods[i] = ResolveMethod(_methods[i], loadedByType, resolved)!;
 
             var remappedMap = new Dictionary<int, MethodInfo>(_functionMethodMap.Count);
             foreach (var kv in _functionMethodMap)
-                remappedMap[kv.Key] = ResolveMethod(kv.Value)!;
+                remappedMap[kv.Key] = ResolveMethod(kv.Value, loadedByType, resolved)!;
             _functionMethodMap = remappedMap;
-            _loadedMethodsByType.Clear();
-            _resolvedMethods.Clear();
 
             // Element segments whose initializers materialize GC objects
             // could not be evaluated at transpile time (the emitted CLR
@@ -258,13 +264,6 @@ namespace Wacs.Transpiler.AOT
             return _assembly.GetType(metadataType.FullName!) ?? metadataType;
         }
 
-        // Loaded methods of each declaring type, keyed by name and parameter
-        // signature, and the loaded method already found for each emitted one.
-        // A module's functions share one declaring type, so listing that type's
-        // methods per lookup is quadratic in the function count.
-        private readonly Dictionary<Type, Dictionary<string, MethodInfo>> _loadedMethodsByType = new();
-        private readonly Dictionary<MethodInfo, MethodInfo> _resolvedMethods = new();
-
         private static string MethodKey(MethodInfo method)
         {
             var sb = new System.Text.StringBuilder(method.Name);
@@ -274,22 +273,24 @@ namespace Wacs.Transpiler.AOT
             return sb.ToString();
         }
 
-        private MethodInfo? ResolveMethod(MethodInfo? metadataMethod)
+        private MethodInfo? ResolveMethod(MethodInfo? metadataMethod,
+            Dictionary<Type, Dictionary<string, MethodInfo>> loadedByType,
+            Dictionary<MethodInfo, MethodInfo> resolvedMethods)
         {
             if (metadataMethod == null) return null;
-            if (_resolvedMethods.TryGetValue(metadataMethod, out var known)) return known;
+            if (resolvedMethods.TryGetValue(metadataMethod, out var known)) return known;
 
             var dt = ResolveType(metadataMethod.DeclaringType);
             if (dt == null) return metadataMethod;
 
-            if (!_loadedMethodsByType.TryGetValue(dt, out var byKey))
+            if (!loadedByType.TryGetValue(dt, out var byKey))
             {
                 byKey = new Dictionary<string, MethodInfo>();
                 foreach (var m in dt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
                                                 BindingFlags.Static | BindingFlags.Instance |
                                                 BindingFlags.DeclaredOnly))
                     byKey.TryAdd(MethodKey(m), m);
-                _loadedMethodsByType[dt] = byKey;
+                loadedByType[dt] = byKey;
             }
 
             // Match by name + parameter signature; transpiled functions
@@ -297,7 +298,7 @@ namespace Wacs.Transpiler.AOT
             // overloads (e.g. ctors), so be precise.
             if (!byKey.TryGetValue(MethodKey(metadataMethod), out var resolved))
                 resolved = dt.GetMethod(metadataMethod.Name) ?? metadataMethod;
-            _resolvedMethods[metadataMethod] = resolved;
+            resolvedMethods[metadataMethod] = resolved;
             return resolved;
         }
 
