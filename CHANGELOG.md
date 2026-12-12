@@ -2,7 +2,7 @@
 
 ## WACS.Transpiler.Lib 0.16.2 — less bookkeeping per instruction in the transpile pass
 
-Transpile time on a module with thousands of functions falls by about 14%.
+Transpile time on a module with thousands of functions falls by 16–17%.
 
 * **`StackAnalysis` keeps per-site info in visit order.** It held a queue per
   instruction reference in a dictionary, which cost a lookup and often a
@@ -18,19 +18,19 @@ Transpile time on a module with thousands of functions falls by about 14%.
   that can skip the stack guard. The emit-ability walk answers both, and the
   planner hands all three answers to the emitter.
 
-| Transpile, ms (four trials) | 0.16.1 | 0.16.2 |
+| Transpile, ms: mean of twelve trials (range) | 0.16.1 | 0.16.2 |
 |---|---:|---:|
-| `wasm2wat.wasm` (2,874 functions) | 339–402 | 275–339 |
-| `wast2json.wasm` (3,125 functions) | 424–559 | 394–499 |
+| `wasm2wat.wasm` (2,874 functions) | 370 (343–401) | 306 (269–353) |
+| `wast2json.wasm` (3,125 functions) | 500 (449–532) | 421 (390–468) |
 
-Two rounds per build on macOS arm64, net9.0 Release, with other benchmarks
-sharing the machine. Allocation over parse-to-bake falls from 236 MB to
-202 MB and from 306 MB to 258 MB. `coremark.wasm` (49 functions) is
-unchanged at 13–20 ms warm.
+Three processes of four trials per build, the builds taking turns, on macOS
+arm64, net9.0 Release, at a load average near 3. Allocation over one trial
+(parse to bake, validation skipped) falls from 184 MB to 150 MB and from
+237 MB to 188 MB. `coremark.wasm` (49 functions) falls from 20 to 13 ms warm.
 
 The single walk was measured separately, against the build with the first two
-changes: the mean of twelve trials falls from 333 to 321 ms on `wasm2wat.wasm`
-and from 434 to 417 ms on `wast2json.wasm`.
+changes: the mean falls from 325 to 312 ms on `wasm2wat.wasm` and from 455 to
+428 ms on `wast2json.wasm`, which is inside the spread of the trials.
 
 ## WACS.Cli 1.12.3 — `wacs run` binds WASI Preview 1 only for modules that import it
 
