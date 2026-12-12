@@ -1,15 +1,18 @@
 # Interpreter probes
 
-Three experiments that bound how fast a WACS interpreter can run without runtime code generation. Each answers one
-question, and `docs/register-interpreter.md` describes the interpreter built on the answers.
+Three experiments bound how fast a WACS interpreter can run without runtime code generation, and
+`docs/register-interpreter.md` describes the interpreter built on their answers. A fourth measures what gas metering
+costs in that interpreter. Each answers one question.
 
-The probes are standalone. They do not reference `Wacs.Core`, and no solution includes them.
+No solution includes the probes. The first three do not reference `Wacs.Core`; the gas probe builds patched copies of
+its sources outside the checkout.
 
 | Probe | Question | Files |
 |---|---|---|
 | Dispatch floor | What does one dispatch cost in each dispatch technique? | `dispatch/` |
 | Op count | How many dispatches does a register IR remove on CoreMark? | `wasmlib.py`, `instrument.py`, `analyze.py`, `run-wasi.js` |
 | Register VM | What throughput does a register IR reach with real handlers? | `regc.py`, `regvm/`, `run-minimal.js` |
+| Gas metering | What does a bound on execution cost in the register interpreter? | `gas-by-block/` |
 
 The probes take the path of a CoreMark module. `Wacs.Bench/coremark` holds a WASI build and a minimal build.
 
@@ -57,6 +60,13 @@ For NativeAOT: `dotnet publish -c Release -r osx-arm64 -p:PublishAot=true -o aot
 
 The compiler covers the 56 opcodes this module uses, one memory and one host import. It has no call-depth check, gas
 limit, exception unwinding or reference-typed slots.
+
+## Gas metering
+
+`gas-by-block/` measures three ways of charging gas in the register interpreter against topic A of
+`docs/runtime-followups-plan.md`. Every form costs more than the 10% limit on at least one workload, so the topic is
+dropped and metering stays on the polymorphic interpreter. `gas-by-block/README.md` has the method, the tables and
+the reproduction commands.
 
 ## Results
 

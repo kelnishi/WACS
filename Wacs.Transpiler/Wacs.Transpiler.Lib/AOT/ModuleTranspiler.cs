@@ -210,12 +210,20 @@ namespace Wacs.Transpiler.AOT
             _exportsInterface = ResolveType(_exportsInterface);
             _importsInterface = ResolveType(_importsInterface);
 
+            // Loaded methods of each declaring type, keyed by name and parameter
+            // signature, and the loaded method already found for each emitted one.
+            // A module's functions share one declaring type, so listing that type's
+            // methods per lookup is quadratic in the function count. Both live for
+            // this remap only.
+            var loadedByType = new Dictionary<Type, Dictionary<string, MethodInfo>>();
+            var resolved = new Dictionary<MethodInfo, MethodInfo>();
+
             for (int i = 0; i < _methods.Length; i++)
-                _methods[i] = ResolveMethod(_methods[i])!;
+                _methods[i] = ResolveMethod(_methods[i], loadedByType, resolved)!;
 
             var remappedMap = new Dictionary<int, MethodInfo>(_functionMethodMap.Count);
             foreach (var kv in _functionMethodMap)
-                remappedMap[kv.Key] = ResolveMethod(kv.Value)!;
+                remappedMap[kv.Key] = ResolveMethod(kv.Value, loadedByType, resolved)!;
             _functionMethodMap = remappedMap;
 
             // Element segments whose initializers materialize GC objects
@@ -256,26 +264,42 @@ namespace Wacs.Transpiler.AOT
             return _assembly.GetType(metadataType.FullName!) ?? metadataType;
         }
 
-        private MethodInfo? ResolveMethod(MethodInfo? metadataMethod)
+        private static string MethodKey(MethodInfo method)
+        {
+            var sb = new System.Text.StringBuilder(method.Name);
+            sb.Append('(');
+            foreach (var p in method.GetParameters())
+                sb.Append(p.ParameterType.FullName).Append(',');
+            return sb.ToString();
+        }
+
+        private MethodInfo? ResolveMethod(MethodInfo? metadataMethod,
+            Dictionary<Type, Dictionary<string, MethodInfo>> loadedByType,
+            Dictionary<MethodInfo, MethodInfo> resolvedMethods)
         {
             if (metadataMethod == null) return null;
+            if (resolvedMethods.TryGetValue(metadataMethod, out var known)) return known;
+
             var dt = ResolveType(metadataMethod.DeclaringType);
             if (dt == null) return metadataMethod;
+
+            if (!loadedByType.TryGetValue(dt, out var byKey))
+            {
+                byKey = new Dictionary<string, MethodInfo>();
+                foreach (var m in dt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
+                                                BindingFlags.Static | BindingFlags.Instance |
+                                                BindingFlags.DeclaredOnly))
+                    byKey.TryAdd(MethodKey(m), m);
+                loadedByType[dt] = byKey;
+            }
+
             // Match by name + parameter signature; transpiled functions
             // typically have unique names, but the type may also expose
             // overloads (e.g. ctors), so be precise.
-            var paramTypes = metadataMethod.GetParameters()
-                .Select(p => p.ParameterType.FullName!)
-                .ToArray();
-            return dt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
-                                 BindingFlags.Static | BindingFlags.Instance |
-                                 BindingFlags.DeclaredOnly)
-                .FirstOrDefault(m => m.Name == metadataMethod.Name
-                    && m.GetParameters().Length == paramTypes.Length
-                    && m.GetParameters()
-                        .Select(p => p.ParameterType.FullName)
-                        .SequenceEqual(paramTypes))
-                ?? dt.GetMethod(metadataMethod.Name) ?? metadataMethod;
+            if (!byKey.TryGetValue(MethodKey(metadataMethod), out var resolved))
+                resolved = dt.GetMethod(metadataMethod.Name) ?? metadataMethod;
+            resolvedMethods[metadataMethod] = resolved;
+            return resolved;
         }
 
         /// <summary>
@@ -574,6 +598,7 @@ namespace Wacs.Transpiler.AOT
 
             var module = moduleInst.Repr;
             MemoryViewPlan?[]? plans = null;
+            var bodyFacts = new BodyFacts?[siblings.Length];
             var customStrategy = _options.MemoryViewStrategy;
             IMemoryViewStrategy viewStrategy = customStrategy ?? CheckedMemoryViewStrategy.Instance;
             if (_options.VerifyMemoryViews)
@@ -582,7 +607,7 @@ namespace Wacs.Transpiler.AOT
                 && !module.Memories[0].Limits.Shared && module.Memories[0].Limits.AddressType == AddrType.I32;
             int viewCandidates = 0, viewFunctions = 0;
             if (_options.MemoryViews == MemoryViewMode.Cached && viewsEligible)
-                plans = MemoryViewPlan.Analyze(siblings, i => CreateGenerator(i).CanEmitBody, importCount,
+                plans = MemoryViewPlan.Analyze(siblings, i => ((bodyFacts[i] ??= CreateGenerator(i).BodyFacts) & BodyFacts.CanEmit) != 0, importCount,
                     viewStrategy, out viewCandidates);
             else if (customStrategy != null && module.Memories.Count + module.ImportedMems.Count > 0)
                 diagnostics.Warning(_options.MemoryViews != MemoryViewMode.Cached
@@ -597,6 +622,7 @@ namespace Wacs.Transpiler.AOT
                 var codegen = CreateGenerator(i);
                 bool viewed = plans?[i] != null;
                 codegen.MemoryViewPlan = plans?[i];
+                if (bodyFacts[i] is BodyFacts known) codegen.BodyFacts = known;
                 if (plans != null) plans[i] = null;
 
                 bool emitted = codegen.TryEmit();

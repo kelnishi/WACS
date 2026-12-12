@@ -14,7 +14,6 @@
 
 using System;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
@@ -62,7 +61,7 @@ namespace Wacs.Core
             {
                 public Validator()
                 {
-                    RuleFor(e => e.Desc).SetInheritanceValidator(v =>
+                    RuleFor("Desc", e => e.Desc).SetInheritanceValidator(v =>
                     {
                         v.Add(new ExportDesc.FuncDesc.Validator());
                         v.Add(new ExportDesc.TableDesc.Validator());
@@ -88,7 +87,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(fd => fd.FunctionIndex)
+                        RuleFor("FunctionIndex", fd => fd.FunctionIndex)
                             .Must((_, index, ctx) => ctx.GetValidationContext().Funcs.Contains(index));
                     }
                 }
@@ -105,7 +104,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(td => td.TableIndex)
+                        RuleFor("TableIndex", td => td.TableIndex)
                             .Must((_, index, ctx) => ctx.GetValidationContext().Tables.Contains(index));
                     }
                 }
@@ -122,7 +121,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(md => md.MemoryIndex)
+                        RuleFor("MemoryIndex", md => md.MemoryIndex)
                             .Must((_, index, ctx) => ctx.GetValidationContext().Mems.Contains(index));
                     }
                 }
@@ -139,7 +138,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(gd => gd.GlobalIndex)
+                        RuleFor("GlobalIndex", gd => gd.GlobalIndex)
                             .Must((_, index, ctx) => ctx.GetValidationContext().Globals.Contains(index))
                             .WithMessage(gd => $"Validation context did not contain GlobalDesc Index {gd.GlobalIndex.Value}");
                     }
@@ -154,7 +153,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(td => td.TagIndex)
+                        RuleFor("TagIndex", td => td.TagIndex)
                             .Must((_, index, ctx) => ctx.GetValidationContext().Tags.Contains(index))
                             .WithMessage(td => $"Validation context did not contain TagDesc Index {td.TagIndex.Value}");
                     }

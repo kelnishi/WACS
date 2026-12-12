@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
-using FluentValidation;
 using Wacs.Core.Runtime;
 using Wacs.Core.Runtime.Exceptions;
 using Wacs.Core.Types.Defs;
@@ -120,12 +119,12 @@ namespace Wacs.Core.Types
             public Validator()
             {
                 //PackedTypes are always valid
-                RuleFor(ft => ft.StorageType)
+                RuleFor("StorageType", ft => ft.StorageType)
                     .IsInEnum()
                     .When(ft => ft.StorageType.IsPacked());
                 
                 //StorageType
-                RuleFor(ft => ft.StorageType)
+                RuleFor("StorageType", ft => ft.StorageType)
                     .Must((_, vt, ctx) => vt.Validate(ctx.GetValidationContext().Types))
                     .When(ft => !ft.StorageType.IsPacked())
                     .WithMessage(ft => $"FieldType had invalid StorageType:{ft.StorageType}");

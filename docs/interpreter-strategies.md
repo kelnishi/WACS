@@ -26,7 +26,7 @@ The design of the WASM VM includes block labelling for branch instructions and a
 WACS uses a split stack that separates operands and control. This enables us to make some key optimizations:
 - Non-flushing branch jumps. We can leave operands on the stack if intermediate states don't interfere.
 - Precomputed block labels. We can ditch the control frame's label stack entirely!
-- Modern C# ObjectPools and ArrayPools minimize unavoidable allocation
+- A per-thread frame pool and ArrayPools minimize unavoidable allocation
 
 ## Super-Instruction Threading (interpreter)
 Here's where we break WASM semantics and go off-road to claw back some performance.

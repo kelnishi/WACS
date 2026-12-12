@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
 using Wacs.Core.Validation;
@@ -122,7 +121,7 @@ namespace Wacs.Core.Types
             /// https://webassembly.github.io/gc/core/bikeshed/index.html#-hrefsyntax-rectypemathsfrechrefsyntax-subtypemathitsubtypeast
             public Validator()
             {
-                RuleFor(rt => rt)
+                RuleForSelf()
                     .Custom((rt, ctx) =>
                     {
                         var vContext = ctx.GetValidationContext();

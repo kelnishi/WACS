@@ -15,7 +15,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Attributes;
 using Wacs.Core.Instructions;
 using Wacs.Core.Instructions.Reference;
@@ -221,7 +220,7 @@ namespace Wacs.Core
             {
                 public Validator()
                 {
-                    RuleForEach(es => es.Initializers)
+                    RuleForEach("Initializers", es => es.Initializers)
                         .Custom((expr, ctx) =>
                         {
                             var es = ctx.InstanceToValidate;
@@ -243,7 +242,7 @@ namespace Wacs.Core
                             }
                             validationContext.PopValidationContext();
                         });
-                    RuleFor(es => es.Mode).SetInheritanceValidator(v =>
+                    RuleFor("Mode", es => es.Mode).SetInheritanceValidator(v =>
                     {
                         v.Add(new ElementMode.PassiveMode.Validator());
                         v.Add(new ElementMode.ActiveMode.Validator());
@@ -265,7 +264,7 @@ namespace Wacs.Core
                     public Validator()
                     {
                         //Valid for all reference types
-                        RuleFor(mode => mode.SegmentType)
+                        RuleFor("SegmentType", mode => mode.SegmentType)
                             .Must((mode, type, ctx) => type.Validate(ctx.GetValidationContext().Types))
                             .WithMessage(mode => $"Passive Element Type was invalid {mode.SegmentType}");
                     }
@@ -283,10 +282,10 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(mode => mode.TableIndex)
+                        RuleFor("TableIndex", mode => mode.TableIndex)
                             .Must((_, idx, ctx) =>
                                 ctx.GetValidationContext().Tables.Contains(idx));
-                        RuleFor(mode => mode)
+                        RuleForSelf()
                             .Custom((mode, ctx) =>
                             {
                                 var validationContext = ctx.GetValidationContext();
@@ -322,7 +321,7 @@ namespace Wacs.Core
                     public Validator()
                     {
                         //Valid for all reference types
-                        RuleFor(mode => mode.SegmentType)
+                        RuleFor("SegmentType", mode => mode.SegmentType)
                             .Must((mode, type, ctx) => type.Validate(ctx.GetValidationContext().Types))
                             .WithMessage(mode => $"Declarative Element Type was invalid {mode.SegmentType}");
                     }

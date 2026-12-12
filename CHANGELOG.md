@@ -1,5 +1,136 @@
 # Changelog
 
+## WACS.Transpiler.Lib 0.16.2 — less bookkeeping per instruction in the transpile pass
+
+Transpile time on a module with thousands of functions falls by 16–17%.
+
+* **`StackAnalysis` keeps per-site info in visit order.** It held a queue per
+  instruction reference in a dictionary, which cost a lookup and often a
+  queue allocation for every instruction analyzed and another lookup for
+  every instruction emitted. It appends to two arrays and reads them back
+  through a cursor. Lookup is first-in, first-out per instruction reference,
+  as it was, including when emission asks out of analysis order.
+* **The emit-ability check runs once per function.** The memory-view planner
+  and the emitter each walked the whole body to ask whether every instruction
+  has an emitter. The emitter reuses the planner's answer.
+* **One walk of the body answers three questions.** Two further walks asked
+  whether the body contains a `try_table` and whether it is pure computation
+  that can skip the stack guard. The emit-ability walk answers both, and the
+  planner hands all three answers to the emitter.
+
+| Transpile, ms: mean of twelve trials (range) | 0.16.1 | 0.16.2 |
+|---|---:|---:|
+| `wasm2wat.wasm` (2,874 functions) | 370 (343–401) | 306 (269–353) |
+| `wast2json.wasm` (3,125 functions) | 500 (449–532) | 421 (390–468) |
+
+Three processes of four trials per build, the builds taking turns, on macOS
+arm64, net9.0 Release, at a load average near 3. Allocation over one trial
+(parse to bake, validation skipped) falls from 184 MB to 150 MB and from
+237 MB to 188 MB. `coremark.wasm` (49 functions) falls from 20 to 13 ms warm.
+
+The single walk was measured separately, against the build with the first two
+changes: the mean falls from 325 to 312 ms on `wasm2wat.wasm` and from 455 to
+428 ms on `wast2json.wasm`, which is inside the spread of the trials.
+
+## WACS.Cli 1.12.3 — `wacs run` binds WASI Preview 1 only for modules that import it
+
+`wacs run` on a single core module configured WASI Preview 1 and bound all of
+its host functions on every run. A module with no `wasi_snapshot_preview1`
+import cannot call them, so the run verb skips that work for such a module.
+Modules that import WASI behave as before.
+
+| `wacs run HelloWorld.wasm --call main`, wall ms | 1.12.2 | 1.12.3 |
+|---|---:|---:|
+| interpreter | 121–122 | 110–111 |
+| `--engine transpiler` | 160–163 | 153 |
+
+Medians of ten runs, two rounds per build, on macOS arm64 with other
+benchmarks sharing the machine. `wacs --version` takes 33 ms.
+
+## WACS.Transpiler.Lib 0.16.1 — `Bake()` resolves methods in one pass
+
+After loading the saved assembly, `TranspilationResult.Bake()` maps each
+emitted method to its loaded counterpart. It listed the declaring type's
+methods once per lookup, and looked every function up twice, so the cost grew
+with the square of the function count. It lists each declaring type once,
+indexes the result by name and parameter signature, and reuses a lookup it
+has already made.
+
+| `Bake()`, ms | Functions | 0.16.0, first / later | 0.16.1, first / later |
+|---|---:|---:|---:|
+| `wasm2wat.wasm` (9.4 MB) | 2,874 | 487 / 193–205 | 46 / 24–51 |
+| `wast2json.wasm` (11.8 MB) | 3,125 | 543 / 200–209 | 50 / 66–69 |
+
+Three trials in one process per build on macOS arm64, net9.0 Release, with
+other benchmarks sharing the machine. Allocation over parse-to-bake falls
+from 488 MB to 237 MB on `wasm2wat.wasm` and from 605 MB to 307 MB on
+`wast2json.wasm`.
+
+## WACS 0.18.0 / WACS.Cli 1.12.2 — no FluentValidation or ObjectPool dependency
+
+`Wacs.Core` validates modules with its own rule types and has no
+FluentValidation or `Microsoft.Extensions.ObjectPool` dependency. The first validation in a process takes 24 ms on
+a small module, against 60 ms, because no rule compiles an expression tree.
+
+**Breaking:** `Module.Validate()` returns `Wacs.Core.Validation.ValidationResult`,
+and failed checks throw `Wacs.Core.Validation.ValidationException`. The types
+keep the member names a consumer reads (`IsValid`, `Errors`, `PropertyName`,
+`ErrorMessage`, `Severity`), so most code changes one line: replace
+`using FluentValidation;` with `using Wacs.Core.Validation;`.
+
+| Validation (ms) | 0.17.0 | 0.17.1 | 0.18.0 |
+|---|---:|---:|---:|
+| `fib.wasm` (242 B), first call | 60.2 | 58.3 | 24.5 |
+| `HelloWorld.wasm` (1.2 KB), first call | 70.8 | 70.1 | 26.8 |
+| `coremark.wasm` (34 KB), first call | 120 | 82.6 | 37.8 |
+| `wasm2wat.wasm` (9.4 MB), first call | 655 | 148 | 93.9 |
+| `wast2json.wasm` (11.8 MB), first call | 1,074 | 164 | 105 |
+| `fib.wasm`, warm | 0.50 | 0.29 | 0.07 |
+| `coremark.wasm`, warm | 39.1 | 3.9 | 3.6 |
+| `wasm2wat.wasm`, warm | 277 | 89 | 67 |
+| `wast2json.wasm`, warm | 421 | 118 | 85 |
+
+Medians of five processes per cell on macOS arm64, net9.0 Release; warm is
+trials 3–6 of six in one process.
+
+* **`Validation/Rules.cs`** holds the rule types: `AbstractValidator<T>`,
+  `RuleBuilder`, `ValidationContext<T>`, `PropertyChain`, `ValidationResult`,
+  `ValidationFailure`, `ValidationException` and `Severity`.
+* **Validators keep their declarative form.** A rule names the path segment
+  its failures report, then the property: `RuleFor("TypeIndex", func =>
+  func.TypeIndex).Must(...)`. `RuleForSelf()` declares a rule for the whole
+  instance, and `RuleForEach` one that runs per element. `Must`, `Custom`,
+  `IsInEnum`, `SetValidator`, `SetInheritanceValidator`, `When`, `WithMessage`
+  and `OverridePropertyName` are the checks and modifiers.
+* **Failure output is unchanged.** Every binary generated from the WebAssembly
+  3.0 test suite (5,835 from 255 scripts, 2,563 of them invalid) produces the
+  same failures, property names, messages, `ValidationResult.ToString()` and
+  `ValidateAndThrow` exception message as 0.17.0, byte for byte.
+* **No `Microsoft.Extensions.ObjectPool` dependency.** Each `ExecContext`
+  keeps its spare frames in a plain stack (`Runtime/FramePool.cs`); a context
+  belongs to one thread, so the pool needs no synchronization. The .NET 8
+  build of `Wacs.Core` has no package dependencies. Recursive `fib(32)` runs
+  6–8% faster in the polymorphic and switch interpreters (726 → 674 ms and
+  889 → 836 ms, medians of seven runs); CoreMark is unchanged within noise.
+* **Breaking:** `Wacs.Core.Utilities.StackPoolPolicy<T>` and
+  `ObjectPoolExtension.Prime` are removed.
+* **Fix:** a tail call at the entry depth of a switch-runtime invocation
+  released the entry frame and its locals array, and the invocation's cleanup
+  released both a second time. Cleanup releases the frame that is current.
+* **Fix:** a tail call on the switch runtime cleared the replaced frame
+  before reading its locals array, so that array missed `ArrayPool`, and below
+  the entry depth the callee's array missed it too: the call-stack entry kept
+  naming the replaced frame's array. Each tail call cost one locals
+  allocation. The array is returned before the frame is cleared, and the
+  call-stack entry takes the callee's array.
+* A `RuleForEach` rule reuses one `PropertyChain` for its elements and its
+  own check list when no `When` condition switches a check off: two
+  allocations per element, against five, and none per rule.
+* **Unity and other manual installs** need `Wacs.Core.dll` alone;
+  `FluentValidation.dll` and `Microsoft.Extensions.ObjectPool.dll` are not used.
+* `WACS.Cli` 1.12.2 reads validation results through the new types. Its
+  behavior and output are the same.
+
 ## WACS 0.17.1 — instruction validation without a per-instruction context
 
 `Module.Validate()` calls each instruction's `Validate` directly. A
