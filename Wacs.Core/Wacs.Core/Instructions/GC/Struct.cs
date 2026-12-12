@@ -29,7 +29,7 @@ namespace Wacs.Core.Instructions.GC
     public class InstStructNew : InstructionBase, IConstInstruction
     {
         public InstStructNew() : base(ByteCode.StructNew) { }
-        private TypeIdx X;
+        internal TypeIdx X;
         public int TypeIndex => (int)X.Value;
         
         /// <summary>
@@ -114,7 +114,7 @@ namespace Wacs.Core.Instructions.GC
     public class InstStructNewDefault : InstructionBase, IConstInstruction
     {
         public InstStructNewDefault() : base(ByteCode.StructNewDefault, +1) { }
-        private TypeIdx X;
+        internal TypeIdx X;
         public int TypeIndex => (int)X.Value;
         
         /// <summary>
@@ -180,8 +180,8 @@ namespace Wacs.Core.Instructions.GC
     public class InstStructGet : InstructionBase
     {
         private readonly PackedExt Sx;
-        private TypeIdx X;
-        private FieldIdx Y;
+        internal TypeIdx X;
+        internal FieldIdx Y;
         public int TypeIndex => (int)X.Value;
         public int FieldIndex => (int)Y.Value;
         public PackedExt SignExtension => Sx;
@@ -295,8 +295,8 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstStructSet() : base(ByteCode.StructSet, -2) { }
 
-        private TypeIdx X;
-        private FieldIdx Y;
+        internal TypeIdx X;
+        internal FieldIdx Y;
         public int TypeIndex => (int)X.Value;
         public int FieldIndex => (int)Y.Value;
         

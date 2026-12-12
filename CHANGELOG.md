@@ -1,5 +1,40 @@
 # Changelog
 
+## WACS 0.18.1 — the register interpreter compiles reference and GC code
+
+A function that uses references ran on the switch runtime, so a WebAssembly GC
+module got nothing from `UseRegisterInterpreter`. The register compiler covers
+structs, arrays and reference-typed parameters, locals, results and globals.
+A function using an instruction outside that set runs on the switch runtime,
+as before.
+
+| GC workload (`regvm-gc/workload.wasm`), ms, median of three | Switch runtime | Register, tail-threaded |
+|---|---:|---:|
+| CoreCLR | 7,270 | 1,127 |
+| NativeAOT | 5,676 | 999 |
+
+CoreMark on the register interpreter is within run-to-run noise of 0.18.0
+(2,358 → 2,380 on CoreCLR and 2,611 → 2,726 on NativeAOT, tail-threaded, on a
+machine under other load).
+
+* **References live in a second register file.** `RegThread.Refs` is a
+  `Value[]` indexed by the same slot number as the numeric file, allocated
+  when a store's first reference-using function compiles (8 MiB at the default
+  `RegisterFileSlots`). The compiler fixes each slot's class at compile time.
+* **A verifier checks the emitted code.** `RegVerifier` runs a dataflow over
+  each function's register code and rejects a slot read in the wrong class or
+  undefined on some path. A rejected function runs on the switch runtime.
+* **Frames clear their reference slots** on return, and a trap that unwinds
+  register frames clears the slots those frames held.
+* **Covered:** `ref.null`, `ref.is_null`, `select` on references,
+  `struct.new`, `struct.new_default`, `struct.get*`, `struct.set`,
+  `array.new`, `array.new_default`, `array.new_data`, `array.get*`,
+  `array.set`, `array.len`, `array.copy`, `array.init_data`. Casts, `ref.eq`,
+  `call_ref`, `i31` and the remaining array constructors are not.
+
+The design and its measurements come from the probe in
+`Wacs.Bench/InterpreterProbes/regvm-gc`.
+
 ## WACS.Transpiler.Lib 0.16.2 — less bookkeeping per instruction in the transpile pass
 
 Transpile time on a module with thousands of functions falls by 16–17%.

@@ -43,6 +43,12 @@ namespace Wacs.Core.Runtime
 
         private long Structs = 0;
 
+        /// <summary>Set once a function of this store compiles to register code that uses references.</summary>
+        internal bool RegRefCode;
+
+        /// <summary>The register interpreter's threads over this store.</summary>
+        internal readonly List<WeakReference<Compilation.RegVm.RegThread>> RegThreads = new();
+
         public IFunctionInstance this[FuncAddr addr] => 
             CurrentTransaction?.Funcs.GetValueOrDefault(addr)??Funcs[addr.Value];
 

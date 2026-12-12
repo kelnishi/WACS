@@ -48,6 +48,16 @@ namespace Wacs.Core.Runtime.GC
             }
         }
 
+        public StoreStruct(StructIdx storeIndex, StructType def, Value[] fields)
+        {
+            StructIndex = storeIndex;
+            _definition = def;
+            _data = fields;
+        }
+
+        /// <summary>The fields, for interpreters that have already checked the index.</summary>
+        internal Value[] Fields => _data;
+
         public StructIdx StructIndex { get; }
 
         public Value this[FieldIdx y]
