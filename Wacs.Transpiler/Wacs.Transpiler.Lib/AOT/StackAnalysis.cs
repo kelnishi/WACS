@@ -92,10 +92,14 @@ namespace Wacs.Transpiler.AOT
         private InstructionInfo[] _info = new InstructionInfo[64];
         private int _count;
         private int _cursor;
-        // Entries before _cursor that emission has not asked for. While there
-        // are none, the entry at _cursor is the oldest for its reference.
+        // Entries before _cursor that emission has not asked for, as a count and
+        // by instruction reference in visit order. While there are none, the entry
+        // at _cursor is the oldest for its reference. Emission passes entries over
+        // when it defers a region, such as a cold arm it emits after the function
+        // body, so the lookup by reference keeps a function with one deferred
+        // region off a scan per instruction.
         private int _passedOver;
-        private int _oldestUntaken;
+        private Dictionary<InstructionBase, Queue<int>>? _passedOverByRef;
         // Analysis-internal direct lookup for block and loop instructions,
         // which are per-site, so identity keys work.
         private readonly Dictionary<InstructionBase, InstructionInfo> _blockInfoForAnalysis = new();
@@ -115,31 +119,43 @@ namespace Wacs.Transpiler.AOT
         public InstructionInfo? Get(InstructionBase inst)
         {
             int at = _cursor;
-            if (_passedOver == 0 && at < _count && ReferenceEquals(_site[at], inst))
+            if (_passedOver != 0
+                && _passedOverByRef!.TryGetValue(inst, out var waiting) && waiting.Count != 0)
+            {
+                // An entry passed over earlier is older than anything at the cursor.
+                int i = waiting.Dequeue();
+                _passedOver--;
+                _site[i] = null;
+                return _info[i];
+            }
+            if (at < _count && ReferenceEquals(_site[at], inst))
             {
                 _site[at] = null;
                 _cursor = at + 1;
                 return _info[at];
             }
-            return TakeOldest(inst);
+            return TakeAhead(inst);
         }
 
-        // The oldest untaken entry for this reference, wherever it is.
-        private InstructionInfo? TakeOldest(InstructionBase inst)
+        // The next entry for this reference after the cursor. The entries
+        // between become passed over.
+        private InstructionInfo? TakeAhead(InstructionBase inst)
         {
-            while (_oldestUntaken < _count && _site[_oldestUntaken] == null)
-                _oldestUntaken++;
-            for (int i = _oldestUntaken; i < _count; i++)
+            for (int i = _cursor + 1; i < _count; i++)
             {
                 if (!ReferenceEquals(_site[i], inst)) continue;
-                _site[i] = null;
-                if (i < _cursor)
-                    _passedOver--;
-                else
+
+                _passedOverByRef ??= new Dictionary<InstructionBase, Queue<int>>(ReferenceEqualityComparer.Instance);
+                for (int j = _cursor; j < i; j++)
                 {
-                    _passedOver += i - _cursor;
-                    _cursor = i + 1;
+                    var skipped = _site[j]!;
+                    if (!_passedOverByRef.TryGetValue(skipped, out var queue))
+                        _passedOverByRef[skipped] = queue = new Queue<int>(1);
+                    queue.Enqueue(j);
                 }
+                _passedOver += i - _cursor;
+                _site[i] = null;
+                _cursor = i + 1;
                 return _info[i];
             }
             return null;
@@ -167,7 +183,7 @@ namespace Wacs.Transpiler.AOT
             _count = 0;
             _cursor = 0;
             _passedOver = 0;
-            _oldestUntaken = 0;
+            _passedOverByRef?.Clear();
             _blockInfoForAnalysis.Clear();
 
             // Push the implicit function-level block
