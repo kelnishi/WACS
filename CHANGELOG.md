@@ -1,5 +1,20 @@
 # Changelog
 
+## WACS.Cli 1.12.3 — `wacs run` binds WASI Preview 1 only for modules that import it
+
+`wacs run` on a single core module configured WASI Preview 1 and bound all of
+its host functions on every run. A module with no `wasi_snapshot_preview1`
+import cannot call them, so the run verb skips that work for such a module.
+Modules that import WASI behave as before.
+
+| `wacs run HelloWorld.wasm --call main`, wall ms | 1.12.2 | 1.12.3 |
+|---|---:|---:|
+| interpreter | 121–122 | 110–111 |
+| `--engine transpiler` | 160–163 | 153 |
+
+Medians of ten runs, two rounds per build, on macOS arm64 with other
+benchmarks sharing the machine. `wacs --version` takes 33 ms.
+
 ## WACS.Transpiler.Lib 0.16.1 — `Bake()` resolves methods in one pass
 
 After loading the saved assembly, `TranspilationResult.Bake()` maps each
