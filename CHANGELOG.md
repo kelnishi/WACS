@@ -51,6 +51,15 @@ trials 3–6 of six in one process.
 * **Fix:** a tail call at the entry depth of a switch-runtime invocation
   released the entry frame and its locals array, and the invocation's cleanup
   released both a second time. Cleanup releases the frame that is current.
+* **Fix:** a tail call on the switch runtime cleared the replaced frame
+  before reading its locals array, so that array missed `ArrayPool`, and below
+  the entry depth the callee's array missed it too: the call-stack entry kept
+  naming the replaced frame's array. Each tail call cost one locals
+  allocation. The array is returned before the frame is cleared, and the
+  call-stack entry takes the callee's array.
+* A `RuleForEach` rule reuses one `PropertyChain` for its elements and its
+  own check list when no `When` condition switches a check off: two
+  allocations per element, against five, and none per rule.
 * **Unity and other manual installs** need `Wacs.Core.dll` alone;
   `FluentValidation.dll` and `Microsoft.Extensions.ObjectPool.dll` are not used.
 * `WACS.Cli` 1.12.2 reads validation results through the new types. Its

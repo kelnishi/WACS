@@ -111,6 +111,13 @@ namespace Wacs.Core.Validation
             _memberNames[last] += surroundWithBrackets ? "[" + indexer + "]" : indexer.ToString();
         }
 
+        /// <summary>Makes <paramref name="path"/> the chain's only segment.</summary>
+        internal void Reset(string path)
+        {
+            _memberNames.Clear();
+            _memberNames.Add(path);
+        }
+
         public string BuildPropertyPath(string? propertyName)
         {
             if (_memberNames.Count == 0) return propertyName ?? "";
@@ -448,30 +455,43 @@ namespace Wacs.Core.Validation
         {
             string propertyPath = context.PropertyChain.BuildPropertyPath(_propertyName);
 
-            List<Check>? active = null;
-            foreach (var check in _checks)
+            // The rule's own list serves unless a condition switches a check off.
+            var active = _checks;
+            for (int i = 0; i < _checks.Count; i++)
             {
-                if (check.Condition != null && !check.Condition(context.InstanceToValidate)) continue;
-                (active ??= new List<Check>(_checks.Count)).Add(check);
+                var check = _checks[i];
+                bool on = check.Condition == null || check.Condition(context.InstanceToValidate);
+                if (ReferenceEquals(active, _checks))
+                {
+                    if (on) continue;
+                    active = new List<Check>(_checks.Count);
+                    for (int j = 0; j < i; j++) active.Add(_checks[j]);
+                }
+                else if (on)
+                {
+                    active.Add(check);
+                }
             }
-            if (active == null) return;
+            if (active.Count == 0) return;
 
             var collection = _collection!(context.InstanceToValidate);
             if (collection == null) return;
 
             // Each element runs on this same context with its chain swapped for
             // the element's path, so code holding the context sees where it is.
+            // One chain serves every element: a sub-context copies the chain it
+            // is given, so none keeps a reference to this one.
             var chain = context.PropertyChain;
             bool wasElement = context.IsCollectionElement;
+            var elementChain = new PropertyChain();
             int index = 0;
             foreach (var element in collection)
             {
-                var elementChain = new PropertyChain();
-                elementChain.Add(propertyPath);
-                elementChain.AddIndexer(index++);
+                string elementPath = string.Concat(propertyPath, "[", (index++).ToString(), "]");
+                elementChain.Reset(elementPath);
                 context.PropertyChain = elementChain;
                 context.IsCollectionElement = true;
-                context.PropertyPath = elementChain.ToString();
+                context.PropertyPath = elementPath;
                 context.RawPropertyName = _propertyName;
                 try
                 {
