@@ -217,6 +217,8 @@ namespace Wacs.Transpiler.AOT
             foreach (var kv in _functionMethodMap)
                 remappedMap[kv.Key] = ResolveMethod(kv.Value)!;
             _functionMethodMap = remappedMap;
+            _loadedMethodsByType.Clear();
+            _resolvedMethods.Clear();
 
             // Element segments whose initializers materialize GC objects
             // could not be evaluated at transpile time (the emitted CLR
@@ -256,26 +258,47 @@ namespace Wacs.Transpiler.AOT
             return _assembly.GetType(metadataType.FullName!) ?? metadataType;
         }
 
+        // Loaded methods of each declaring type, keyed by name and parameter
+        // signature, and the loaded method already found for each emitted one.
+        // A module's functions share one declaring type, so listing that type's
+        // methods per lookup is quadratic in the function count.
+        private readonly Dictionary<Type, Dictionary<string, MethodInfo>> _loadedMethodsByType = new();
+        private readonly Dictionary<MethodInfo, MethodInfo> _resolvedMethods = new();
+
+        private static string MethodKey(MethodInfo method)
+        {
+            var sb = new System.Text.StringBuilder(method.Name);
+            sb.Append('(');
+            foreach (var p in method.GetParameters())
+                sb.Append(p.ParameterType.FullName).Append(',');
+            return sb.ToString();
+        }
+
         private MethodInfo? ResolveMethod(MethodInfo? metadataMethod)
         {
             if (metadataMethod == null) return null;
+            if (_resolvedMethods.TryGetValue(metadataMethod, out var known)) return known;
+
             var dt = ResolveType(metadataMethod.DeclaringType);
             if (dt == null) return metadataMethod;
+
+            if (!_loadedMethodsByType.TryGetValue(dt, out var byKey))
+            {
+                byKey = new Dictionary<string, MethodInfo>();
+                foreach (var m in dt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
+                                                BindingFlags.Static | BindingFlags.Instance |
+                                                BindingFlags.DeclaredOnly))
+                    byKey.TryAdd(MethodKey(m), m);
+                _loadedMethodsByType[dt] = byKey;
+            }
+
             // Match by name + parameter signature; transpiled functions
             // typically have unique names, but the type may also expose
             // overloads (e.g. ctors), so be precise.
-            var paramTypes = metadataMethod.GetParameters()
-                .Select(p => p.ParameterType.FullName!)
-                .ToArray();
-            return dt.GetMethods(BindingFlags.Public | BindingFlags.NonPublic |
-                                 BindingFlags.Static | BindingFlags.Instance |
-                                 BindingFlags.DeclaredOnly)
-                .FirstOrDefault(m => m.Name == metadataMethod.Name
-                    && m.GetParameters().Length == paramTypes.Length
-                    && m.GetParameters()
-                        .Select(p => p.ParameterType.FullName)
-                        .SequenceEqual(paramTypes))
-                ?? dt.GetMethod(metadataMethod.Name) ?? metadataMethod;
+            if (!byKey.TryGetValue(MethodKey(metadataMethod), out var resolved))
+                resolved = dt.GetMethod(metadataMethod.Name) ?? metadataMethod;
+            _resolvedMethods[metadataMethod] = resolved;
+            return resolved;
         }
 
         /// <summary>

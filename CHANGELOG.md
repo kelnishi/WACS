@@ -1,5 +1,24 @@
 # Changelog
 
+## WACS.Transpiler.Lib 0.16.1 — `Bake()` resolves methods in one pass
+
+After loading the saved assembly, `TranspilationResult.Bake()` maps each
+emitted method to its loaded counterpart. It listed the declaring type's
+methods once per lookup, and looked every function up twice, so the cost grew
+with the square of the function count. It lists each declaring type once,
+indexes the result by name and parameter signature, and reuses a lookup it
+has already made.
+
+| `Bake()`, ms | Functions | 0.16.0, first / later | 0.16.1, first / later |
+|---|---:|---:|---:|
+| `wasm2wat.wasm` (9.4 MB) | 2,874 | 487 / 193–205 | 46 / 24–51 |
+| `wast2json.wasm` (11.8 MB) | 3,125 | 543 / 200–209 | 50 / 66–69 |
+
+Three trials in one process per build on macOS arm64, net9.0 Release, with
+other benchmarks sharing the machine. Allocation over parse-to-bake falls
+from 488 MB to 237 MB on `wasm2wat.wasm` and from 605 MB to 307 MB on
+`wast2json.wasm`.
+
 ## WACS 0.18.0 / WACS.Cli 1.12.2 — no FluentValidation or ObjectPool dependency
 
 `Wacs.Core` validates modules with its own rule types and has no
