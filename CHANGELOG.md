@@ -13,6 +13,10 @@ Transpile time on a module with thousands of functions falls by about 14%.
 * **The emit-ability check runs once per function.** The memory-view planner
   and the emitter each walked the whole body to ask whether every instruction
   has an emitter. The emitter reuses the planner's answer.
+* **One walk of the body answers three questions.** Two further walks asked
+  whether the body contains a `try_table` and whether it is pure computation
+  that can skip the stack guard. The emit-ability walk answers both, and the
+  planner hands all three answers to the emitter.
 
 | Transpile, ms (four trials) | 0.16.1 | 0.16.2 |
 |---|---:|---:|
@@ -23,6 +27,10 @@ Two rounds per build on macOS arm64, net9.0 Release, with other benchmarks
 sharing the machine. Allocation over parse-to-bake falls from 236 MB to
 202 MB and from 306 MB to 258 MB. `coremark.wasm` (49 functions) is
 unchanged at 13–20 ms warm.
+
+The single walk was measured separately, against the build with the first two
+changes: the mean of twelve trials falls from 333 to 321 ms on `wasm2wat.wasm`
+and from 434 to 417 ms on `wast2json.wasm`.
 
 ## WACS.Cli 1.12.3 — `wacs run` binds WASI Preview 1 only for modules that import it
 

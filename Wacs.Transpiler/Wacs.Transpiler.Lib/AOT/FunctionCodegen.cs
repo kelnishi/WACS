@@ -68,15 +68,16 @@ namespace Wacs.Transpiler.AOT
         private StackAnalysis _stackAnalysis = null!;
         private InstructionInfo? _currentInfo; // precomputed info for current instruction
         private CilValidator _cilValidator = null!;
-        // Whether every instruction of the body has an emitter. The module
-        // transpiler asks once per function and hands the answer to the
-        // generator that emits it, which saves a second walk of the body.
-        private bool? _canEmitBody;
-        internal bool CanEmitBody
+        // What one walk of the body establishes. The module transpiler asks
+        // once per function and hands the answer to the generator that emits
+        // it, which saves further walks of the body.
+        private BodyFacts? _bodyFacts;
+        internal BodyFacts BodyFacts
         {
-            get => _canEmitBody ??= CanEmitAllInstructions(_funcInst.Body.Instructions);
-            set => _canEmitBody = value;
+            get => _bodyFacts ??= ScanBody();
+            set => _bodyFacts = value;
         }
+        internal bool CanEmitBody => (BodyFacts & BodyFacts.CanEmit) != 0;
         internal MemoryViewPlan? MemoryViewPlan { get; set; }
         private MemoryViewEmitter? _memoryView;
 
@@ -173,9 +174,9 @@ namespace Wacs.Transpiler.AOT
                 return false;
             }
 
-            // Scan for try_table anywhere in the body. Its presence requires
-            // all labels to use shuttle locals (doc 2 §14, stage 3 WI-4).
-            _functionHasTryTable = ContainsTryTable(_funcInst.Body.Instructions);
+            // A try_table anywhere in the body requires all labels to use
+            // shuttle locals (doc 2 §14, stage 3 WI-4).
+            _functionHasTryTable = (BodyFacts & BodyFacts.HasTryTable) != 0;
 
             // Pre-pass: compute stack heights and reachability (mirrors interpreter Link)
             _stackAnalysis = new StackAnalysis();
@@ -911,44 +912,40 @@ namespace Wacs.Transpiler.AOT
         }
 
         /// <summary>
-        /// Recursively check if the function body contains `try_table`. When
-        /// true, all labels must use shuttle locals because cross-try branches
-        /// emit `Leave` which empties the CIL eval stack (doc 2 §14).
+        /// Walk the body once and report whether every instruction has an
+        /// emitter, whether a `try_table` appears anywhere, and whether the body
+        /// is pure computation. A `try_table` forces shuttle locals on every
+        /// label, because a cross-try branch emits `Leave`, which empties the CIL
+        /// eval stack (doc 2 §14). A body with an instruction that has no emitter
+        /// reports nothing else: the function is not emitted.
         /// </summary>
-        private static bool ContainsTryTable(IEnumerable<InstructionBase> instructions)
+        private BodyFacts ScanBody()
         {
-            foreach (var inst in instructions)
-            {
-                if (inst is InstTryTable) return true;
-                if (inst is IBlockInstruction blockInst)
-                {
-                    for (int i = 0; i < blockInst.Count; i++)
-                    {
-                        var block = blockInst.GetBlock(i);
-                        if (ContainsTryTable(block.Instructions)) return true;
-                    }
-                }
-            }
-            return false;
+            bool hasTryTable = false;
+            bool pure = _options.ElideLeafStackGuards
+                && _paramCount + _funcInst.Locals.Length <= UnguardedLeafMaxLocals;
+            if (!ScanBody(_funcInst.Body.Instructions, ref hasTryTable, ref pure))
+                return BodyFacts.None;
+            var facts = BodyFacts.CanEmit;
+            if (hasTryTable) facts |= BodyFacts.HasTryTable;
+            if (pure) facts |= BodyFacts.UnguardedLeaf;
+            return facts;
         }
 
-        /// <summary>
-        /// Recursively check if we have emitters for every instruction.
-        /// </summary>
-        private bool CanEmitAllInstructions(IEnumerable<InstructionBase> instructions)
+        private bool ScanBody(IEnumerable<InstructionBase> instructions, ref bool hasTryTable, ref bool pure)
         {
             foreach (var inst in instructions)
             {
                 if (!HasEmitter(inst))
                     return false;
+                if (inst is InstTryTable) hasTryTable = true;
+                if (pure) pure = IsPureComputation(inst);
 
-                // Recursively check nested blocks
                 if (inst is IBlockInstruction blockInst)
                 {
                     for (int i = 0; i < blockInst.Count; i++)
                     {
-                        var block = blockInst.GetBlock(i);
-                        if (!CanEmitAllInstructions(block.Instructions))
+                        if (!ScanBody(blockInst.GetBlock(i).Instructions, ref hasTryTable, ref pure))
                             return false;
                     }
                 }
@@ -2251,27 +2248,17 @@ namespace Wacs.Transpiler.AOT
         /// extend a recursion, and every caller of it is guarded. Such a function
         /// needs no guard of its own when its frame is small.
         /// </summary>
-        private bool IsUnguardedLeaf() => _options.ElideLeafStackGuards
-            && _paramCount + _funcInst.Locals.Length <= UnguardedLeafMaxLocals
-            && IsPureComputation(_funcInst.Body.Instructions);
+        private bool IsUnguardedLeaf() => (BodyFacts & BodyFacts.UnguardedLeaf) != 0;
 
         // This is an allowlist. Calls of every kind, exceptions, stack switching,
         // GC, table, bulk and SIMD instructions all keep the guard.
-        private static bool IsPureComputation(IEnumerable<InstructionBase> instructions)
+        private static bool IsPureComputation(InstructionBase inst)
         {
-            foreach (var inst in instructions)
-            {
-                var op = inst.Op.x00;
-                if (inst.GetType().Namespace == "Wacs.Core.Instructions.GC") return false;
-                bool pure = NumericEmitter.CanEmit(op) || VariableEmitter.CanEmit(op)
-                    || GlobalEmitter.CanEmit(op) || ControlEmitter.CanEmit(op)
-                    || (MemoryEmitter.CanEmit(op) && op != WasmOpCode.MemoryGrow);
-                if (!pure) return false;
-                if (inst is IBlockInstruction block)
-                    for (int i = 0; i < block.Count; i++)
-                        if (!IsPureComputation(block.GetBlock(i).Instructions)) return false;
-            }
-            return true;
+            var op = inst.Op.x00;
+            if (inst.GetType().Namespace == "Wacs.Core.Instructions.GC") return false;
+            return NumericEmitter.CanEmit(op) || VariableEmitter.CanEmit(op)
+                || GlobalEmitter.CanEmit(op) || ControlEmitter.CanEmit(op)
+                || (MemoryEmitter.CanEmit(op) && op != WasmOpCode.MemoryGrow);
         }
 
         private static readonly MethodInfo TryEnsureStackMethod =
@@ -2307,6 +2294,19 @@ namespace Wacs.Transpiler.AOT
     }
 
     /// <summary>Runtime entry point for the stack guard in emitted function prologues.</summary>
+    [Flags]
+    internal enum BodyFacts : byte
+    {
+        None = 0,
+        // Every instruction of the body has an emitter.
+        CanEmit = 1,
+        // The body contains a `try_table`.
+        HasTryTable = 2,
+        // The body is pure computation in a small frame, with stack-guard
+        // elision enabled.
+        UnguardedLeaf = 4,
+    }
+
     public static class StackGuard
     {
         // Unattributed so the JIT can see that the call never returns.

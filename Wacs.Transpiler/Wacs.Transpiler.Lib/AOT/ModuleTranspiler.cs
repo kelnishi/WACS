@@ -598,7 +598,7 @@ namespace Wacs.Transpiler.AOT
 
             var module = moduleInst.Repr;
             MemoryViewPlan?[]? plans = null;
-            var canEmit = new bool?[siblings.Length];
+            var bodyFacts = new BodyFacts?[siblings.Length];
             var customStrategy = _options.MemoryViewStrategy;
             IMemoryViewStrategy viewStrategy = customStrategy ?? CheckedMemoryViewStrategy.Instance;
             if (_options.VerifyMemoryViews)
@@ -607,7 +607,7 @@ namespace Wacs.Transpiler.AOT
                 && !module.Memories[0].Limits.Shared && module.Memories[0].Limits.AddressType == AddrType.I32;
             int viewCandidates = 0, viewFunctions = 0;
             if (_options.MemoryViews == MemoryViewMode.Cached && viewsEligible)
-                plans = MemoryViewPlan.Analyze(siblings, i => canEmit[i] ??= CreateGenerator(i).CanEmitBody, importCount,
+                plans = MemoryViewPlan.Analyze(siblings, i => ((bodyFacts[i] ??= CreateGenerator(i).BodyFacts) & BodyFacts.CanEmit) != 0, importCount,
                     viewStrategy, out viewCandidates);
             else if (customStrategy != null && module.Memories.Count + module.ImportedMems.Count > 0)
                 diagnostics.Warning(_options.MemoryViews != MemoryViewMode.Cached
@@ -622,7 +622,7 @@ namespace Wacs.Transpiler.AOT
                 var codegen = CreateGenerator(i);
                 bool viewed = plans?[i] != null;
                 codegen.MemoryViewPlan = plans?[i];
-                if (canEmit[i] is bool known) codegen.CanEmitBody = known;
+                if (bodyFacts[i] is BodyFacts known) codegen.BodyFacts = known;
                 if (plans != null) plans[i] = null;
 
                 bool emitted = codegen.TryEmit();
