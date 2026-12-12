@@ -68,7 +68,15 @@ namespace Wacs.Transpiler.AOT
         private StackAnalysis _stackAnalysis = null!;
         private InstructionInfo? _currentInfo; // precomputed info for current instruction
         private CilValidator _cilValidator = null!;
-        internal bool CanEmitBody => CanEmitAllInstructions(_funcInst.Body.Instructions);
+        // Whether every instruction of the body has an emitter. The module
+        // transpiler asks once per function and hands the answer to the
+        // generator that emits it, which saves a second walk of the body.
+        private bool? _canEmitBody;
+        internal bool CanEmitBody
+        {
+            get => _canEmitBody ??= CanEmitAllInstructions(_funcInst.Body.Instructions);
+            set => _canEmitBody = value;
+        }
         internal MemoryViewPlan? MemoryViewPlan { get; set; }
         private MemoryViewEmitter? _memoryView;
 

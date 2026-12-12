@@ -82,18 +82,22 @@ namespace Wacs.Transpiler.AOT
     /// </summary>
     public class StackAnalysis
     {
-        // Per-site info: singleton instructions (ALU/relop/test ops like
-        // InstI32BinOp.I32Add, InstI32RelOp.I32Eq, etc.) are still shared
-        // across call sites in the interpreter, so a Dictionary<Inst, Info>
-        // keyed by reference identity collapses their per-site data. We use
-        // per-inst FIFO queues instead — each Get() dequeues one entry,
-        // yielding distinct info for each emission site. Analysis visits
-        // and emission traverse in the same order, so the sequence aligns.
-        // (Const, drop, return, nop, local.get and friends are now per-
-        // occurrence, but the queue cost is unchanged.)
-        private readonly Dictionary<InstructionBase, Queue<InstructionInfo>> _infoByInst = new();
-        // Analysis-internal direct lookup (for per-site block instructions during
-        // sub-block processing — these aren't singletons so identity keys work).
+        // Per-site info, in the order analysis visited the sites. Singleton
+        // instructions (ALU/relop/test ops like InstI32BinOp.I32Add) are shared
+        // across sites, so an instruction reference names several entries; Get
+        // hands them out first-in, first-out per reference. Emission traverses
+        // in the order analysis did, so the next site asked for is almost
+        // always the entry at _cursor. A taken entry has its _site set to null.
+        private InstructionBase?[] _site = new InstructionBase?[64];
+        private InstructionInfo[] _info = new InstructionInfo[64];
+        private int _count;
+        private int _cursor;
+        // Entries before _cursor that emission has not asked for. While there
+        // are none, the entry at _cursor is the oldest for its reference.
+        private int _passedOver;
+        private int _oldestUntaken;
+        // Analysis-internal direct lookup for block and loop instructions,
+        // which are per-site, so identity keys work.
         private readonly Dictionary<InstructionBase, InstructionInfo> _blockInfoForAnalysis = new();
 
         private readonly Stack<AnalysisBlock> _blockStack = new();
@@ -110,8 +114,34 @@ namespace Wacs.Transpiler.AOT
         /// </summary>
         public InstructionInfo? Get(InstructionBase inst)
         {
-            if (_infoByInst.TryGetValue(inst, out var queue) && queue.Count > 0)
-                return queue.Dequeue();
+            int at = _cursor;
+            if (_passedOver == 0 && at < _count && ReferenceEquals(_site[at], inst))
+            {
+                _site[at] = null;
+                _cursor = at + 1;
+                return _info[at];
+            }
+            return TakeOldest(inst);
+        }
+
+        // The oldest untaken entry for this reference, wherever it is.
+        private InstructionInfo? TakeOldest(InstructionBase inst)
+        {
+            while (_oldestUntaken < _count && _site[_oldestUntaken] == null)
+                _oldestUntaken++;
+            for (int i = _oldestUntaken; i < _count; i++)
+            {
+                if (!ReferenceEquals(_site[i], inst)) continue;
+                _site[i] = null;
+                if (i < _cursor)
+                    _passedOver--;
+                else
+                {
+                    _passedOver += i - _cursor;
+                    _cursor = i + 1;
+                }
+                return _info[i];
+            }
             return null;
         }
 
@@ -132,7 +162,12 @@ namespace Wacs.Transpiler.AOT
             _stackHeight = 0;
             _unreachable = false;
             _blockStack.Clear();
-            _infoByInst.Clear();
+            Array.Clear(_site, 0, _count);
+            Array.Clear(_info, 0, _count);
+            _count = 0;
+            _cursor = 0;
+            _passedOver = 0;
+            _oldestUntaken = 0;
             _blockInfoForAnalysis.Clear();
 
             // Push the implicit function-level block
@@ -167,10 +202,15 @@ namespace Wacs.Transpiler.AOT
                 Unreachable = _unreachable,
                 Excess = 0
             };
-            if (!_infoByInst.TryGetValue(inst, out var queue))
-                _infoByInst[inst] = queue = new Queue<InstructionInfo>();
-            queue.Enqueue(info);
-            _blockInfoForAnalysis[inst] = info;
+            if (_count == _site.Length)
+            {
+                Array.Resize(ref _site, _count * 2);
+                Array.Resize(ref _info, _count * 2);
+            }
+            _site[_count] = inst;
+            _info[_count++] = info;
+            if (inst is InstBlock || inst is InstLoop)
+                _blockInfoForAnalysis[inst] = info;
 
             // GC instructions detected by namespace
             if (inst.GetType().Namespace == "Wacs.Core.Instructions.GC")

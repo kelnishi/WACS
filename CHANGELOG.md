@@ -1,5 +1,29 @@
 # Changelog
 
+## WACS.Transpiler.Lib 0.16.2 — less bookkeeping per instruction in the transpile pass
+
+Transpile time on a module with thousands of functions falls by about 14%.
+
+* **`StackAnalysis` keeps per-site info in visit order.** It held a queue per
+  instruction reference in a dictionary, which cost a lookup and often a
+  queue allocation for every instruction analyzed and another lookup for
+  every instruction emitted. It appends to two arrays and reads them back
+  through a cursor. Lookup is first-in, first-out per instruction reference,
+  as it was, including when emission asks out of analysis order.
+* **The emit-ability check runs once per function.** The memory-view planner
+  and the emitter each walked the whole body to ask whether every instruction
+  has an emitter. The emitter reuses the planner's answer.
+
+| Transpile, ms (four trials) | 0.16.1 | 0.16.2 |
+|---|---:|---:|
+| `wasm2wat.wasm` (2,874 functions) | 339–402 | 275–339 |
+| `wast2json.wasm` (3,125 functions) | 424–559 | 394–499 |
+
+Two rounds per build on macOS arm64, net9.0 Release, with other benchmarks
+sharing the machine. Allocation over parse-to-bake falls from 236 MB to
+202 MB and from 306 MB to 258 MB. `coremark.wasm` (49 functions) is
+unchanged at 13–20 ms warm.
+
 ## WACS.Cli 1.12.3 — `wacs run` binds WASI Preview 1 only for modules that import it
 
 `wacs run` on a single core module configured WASI Preview 1 and bound all of
