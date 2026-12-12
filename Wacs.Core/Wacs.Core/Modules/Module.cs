@@ -16,8 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using FluentValidation;
-using FluentValidation.Results;
 using Wacs.Core.Instructions;
 using Wacs.Core.Instructions.Reference;
 using Wacs.Core.OpCodes;

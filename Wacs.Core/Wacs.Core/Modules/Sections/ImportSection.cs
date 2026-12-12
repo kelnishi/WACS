@@ -16,7 +16,6 @@ using System;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Attributes;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
@@ -109,7 +108,7 @@ namespace Wacs.Core
             {
                 public Validator()
                 {
-                    RuleFor(i => i.Desc).SetInheritanceValidator(v => {
+                    RuleFor("Desc", i => i.Desc).SetInheritanceValidator(v => {
                         v.Add(new ImportDesc.FuncDesc.Validator());
                         v.Add(new ImportDesc.TableDesc.Validator());
                         v.Add(new ImportDesc.MemDesc.Validator());
@@ -134,7 +133,7 @@ namespace Wacs.Core
                 public class Validator : AbstractValidator<FuncDesc> {
                     public Validator() {
                         // Only checks that the FunctionType exists, validation happens on the section
-                        RuleFor(desc => desc.TypeIndex)
+                        RuleFor("TypeIndex", desc => desc.TypeIndex)
                             .Must((_, index, ctx) => ctx.GetValidationContext().Types.Contains(index));
                     }
                 }
@@ -149,7 +148,7 @@ namespace Wacs.Core
                 /// </summary>
                 public class Validator : AbstractValidator<TableDesc> {
                     public Validator() {
-                        RuleFor(desc => desc.TableDef)
+                        RuleFor("TableDef", desc => desc.TableDef)
                             .SetValidator(new TableType.Validator());
                     }
                 }
@@ -164,7 +163,7 @@ namespace Wacs.Core
                 /// </summary>
                 public class Validator : AbstractValidator<MemDesc> {
                     public Validator() {
-                        RuleFor(desc => desc.MemDef)
+                        RuleFor("MemDef", desc => desc.MemDef)
                             .SetValidator(new MemoryType.Validator());
                     }
                 }
@@ -179,7 +178,7 @@ namespace Wacs.Core
                 /// </summary>
                 public class Validator : AbstractValidator<GlobalDesc> {
                     public Validator() {
-                        RuleFor(desc => desc.GlobalDef)
+                        RuleFor("GlobalDef", desc => desc.GlobalDef)
                             .SetValidator(new GlobalType.Validator());
                     }
                 }
@@ -193,7 +192,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(desc => desc.TagDef)
+                        RuleFor("TagDef", desc => desc.TagDef)
                             .SetValidator(new TagType.Validator());
                     }
                 }

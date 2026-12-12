@@ -104,7 +104,7 @@ namespace Wacs.Core.Test
         [Fact]
         public void TextDiagnostics_GetFuncIdx_ParsesValidationPath()
         {
-            // Validation paths follow FluentValidation's
+            // Validation paths are a failure's
             // PropertyName chain: "Function[3].Expression[7].…".
             FuncIdx idx = TextDiagnostics.GetFuncIdx(
                 "Function[3].Expression[7].NumericInst");

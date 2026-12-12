@@ -13,7 +13,6 @@
 // limitations under the License.
 
 using System;
-using FluentValidation;
 using Wacs.Core.OpCodes;
 using Wacs.Core.Runtime;
 using Wacs.Core.Types;

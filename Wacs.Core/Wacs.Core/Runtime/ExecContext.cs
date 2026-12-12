@@ -21,7 +21,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.ObjectPool;
 using Wacs.Core.Instructions;
 using Wacs.Core.OpCodes;
 using Wacs.Core.Runtime.Concurrency;
@@ -49,7 +48,7 @@ namespace Wacs.Core.Runtime
 
         private static readonly ValType[] EmptyLocals = Array.Empty<ValType>();
         private readonly Stack<Frame> _callStack;
-        private readonly ObjectPool<Frame> _framePool;
+        private readonly FramePool _framePool;
 
         private readonly Stack<BlockTarget> _linkLabelStack = new();
 
@@ -241,8 +240,7 @@ namespace Wacs.Core.Runtime
         {
             Shared = shared;
 
-            _framePool = new DefaultObjectPool<Frame>(new StackPoolPolicy<Frame>(), Attributes.MaxCallStack)
-                .Prime(Attributes.InitialCallStack);
+            _framePool = new FramePool(Attributes.InitialCallStack, Attributes.MaxCallStack);
 
             _localsDataPool = ArrayPool<Value>.Create(Attributes.MaxFunctionLocals, Attributes.LocalPoolSize);
 
@@ -310,7 +308,7 @@ namespace Wacs.Core.Runtime
 
         public Frame ReserveFrame(ModuleInstance module, int arity)
         {
-            var frame = _framePool.Get();
+            var frame = _framePool.Rent();
             frame.Module = module;
             frame.ReturnLabel.ContinuationAddress = InstructionPointer;
             frame.ReturnLabel.Arity = arity;
@@ -323,12 +321,11 @@ namespace Wacs.Core.Runtime
         /// pointer tracking). Used by the switch runtime's call path which manages its own
         /// frame lifecycle outside the polymorphic call stack.
         /// </summary>
-        internal Frame RentFrame() => _framePool.Get();
+        internal Frame RentFrame() => _framePool.Rent();
 
         /// <summary>Return a Frame rented via <see cref="RentFrame"/> back to the pool.</summary>
         internal void ReturnFrame(Frame frame)
         {
-            frame.Clear();
             _framePool.Return(frame);
         }
 

@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using FluentValidation;
 using Wacs.Core.Runtime;
 using Wacs.Core.Types;
 
@@ -28,7 +27,7 @@ namespace Wacs.Core.Validation
         public ModuleValidator(RuntimeAttributes? attributes)
         {
             //Set the validation context
-            RuleFor(module => module)
+            RuleForSelf()
                 .Custom((module, ctx) =>
                 {
                     var vctx = new WasmValidationContext(module, ctx);
@@ -36,22 +35,22 @@ namespace Wacs.Core.Validation
                     ctx.RootContextData[nameof(WasmValidationContext)] = vctx;
                 });
 
-            RuleForEach(module => module.Types).SetValidator(new RecursiveType.Validator());
-            RuleForEach(module => module.Imports).SetValidator(new Module.Import.Validator());
-            RuleFor(module => module.Imports)
+            RuleForEach("Types", module => module.Types).SetValidator(new RecursiveType.Validator());
+            RuleForEach("Imports", module => module.Imports).SetValidator(new Module.Import.Validator());
+            RuleFor("Imports", module => module.Imports)
                 .Custom((_, ctx) => 
                     ctx.GetValidationContext().Globals.SetHighImportWatermark());
-            RuleForEach(module => module.Tables).SetValidator(new TableType.Validator());
-            RuleForEach(module => module.Memories).SetValidator(new MemoryType.Validator());
-            RuleForEach(module => module.Globals).SetValidator(new Module.Global.Validator());
-            RuleForEach(module => module.Tags).SetValidator(new TagType.Validator());
-            RuleForEach(module => module.ValidationFuncs)
+            RuleForEach("Tables", module => module.Tables).SetValidator(new TableType.Validator());
+            RuleForEach("Memories", module => module.Memories).SetValidator(new MemoryType.Validator());
+            RuleForEach("Globals", module => module.Globals).SetValidator(new Module.Global.Validator());
+            RuleForEach("Tags", module => module.Tags).SetValidator(new TagType.Validator());
+            RuleForEach("ValidationFuncs", module => module.ValidationFuncs)
                 .SetValidator(new Module.Function.Validator()).OverridePropertyName("Function");
-            RuleForEach(module => module.Exports).SetValidator(new Module.Export.Validator());
-            RuleForEach(module => module.Elements).SetValidator(new Module.ElementSegment.Validator());
-            RuleForEach(module => module.Datas).SetValidator(new Module.Data.Validator());
+            RuleForEach("Exports", module => module.Exports).SetValidator(new Module.Export.Validator());
+            RuleForEach("Elements", module => module.Elements).SetValidator(new Module.ElementSegment.Validator());
+            RuleForEach("Datas", module => module.Datas).SetValidator(new Module.Data.Validator());
 
-            RuleFor(module => module.StartIndex)
+            RuleFor("StartIndex", module => module.StartIndex)
                 .Must((_, idx, ctx) => ctx.GetValidationContext().Funcs.Contains(idx))
                 .Custom((idx, ctx) =>
                 {
