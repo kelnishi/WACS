@@ -1,0 +1,382 @@
+diff -ru a/Wacs.Core/Wacs.Compilation/RegDispatchGenerator.cs b/Wacs.Core/Wacs.Compilation/RegDispatchGenerator.cs
+--- a/Wacs.Core/Wacs.Compilation/RegDispatchGenerator.cs
++++ b/Wacs.Core/Wacs.Compilation/RegDispatchGenerator.cs
+@@ -206,7 +206,7 @@
+                 ops.Add(new Op
+                 {
+                     Name = $"Br{prefix}{name}_rr", Hot = true,
+-                    Body = $"if (({t})RA {op} ({t})RB) {{ pc += (long)IMM; $jump }} $next",
++                    Body = $"$charge if (({t})RA {op} ({t})RB) {{ pc += (long)IMM; $jump }} $next",
+                 });
+                 // Immediate form: the comparand is the low half of IMM, the branch delta
+                 // the high half. A 64-bit comparand is the sign extension of that half.
+@@ -216,7 +216,7 @@
+                 ops.Add(new Op
+                 {
+                     Name = $"Br{prefix}{name}_ri", Hot = true,
+-                    Body = $"if (({t})RA {op} {imm}) {{ pc += (int)(IMM >> 32); $jump }} $next",
++                    Body = $"$charge if (({t})RA {op} {imm}) {{ pc += (int)(IMM >> 32); $jump }} $next",
+                 });
+             }
+         }
+@@ -231,17 +231,19 @@
+             Hot("Const", "RA = IMM; $next");
+ 
+             // ---- control ----------------------------------------------------------
+-            Hot("Br", "pc += (long)IMM; $jump");
+-            Hot("BrZ", "if ((uint)RA == 0) { pc += (long)IMM; $jump } $next");
+-            Hot("BrNz", "if ((uint)RA != 0) { pc += (long)IMM; $jump } $next");
+-            Hot("BrI64Z", "if (RA == 0) { pc += (long)IMM; $jump } $next");
+-            Hot("BrI64Nz", "if (RA != 0) { pc += (long)IMM; $jump } $next");
++            Hot("Br", "$charge pc += (long)IMM; $jump");
++            Hot("BrZ", "$charge if ((uint)RA == 0) { pc += (long)IMM; $jump } $next");
++            Hot("BrNz", "$charge if ((uint)RA != 0) { pc += (long)IMM; $jump } $next");
++            Hot("BrI64Z", "$charge if (RA == 0) { pc += (long)IMM; $jump } $next");
++            Hot("BrI64Nz", "$charge if (RA != 0) { pc += (long)IMM; $jump } $next");
+             AddCompareBranches(ops, "I32", "int", "uint", wide: false);
+             AddCompareBranches(ops, "I64", "long", "ulong", wide: true);
+             // IMM is the label count; the count+1 words after the instruction hold the
+             // branch deltas, the default last.
+-            Hot("BrTable", "{ uint __i = (uint)RA; uint __n = (uint)IMM; if (__i > __n) __i = __n; pc += (long)pc[3 + __i]; $jump }");
++            Hot("BrTable", "$charge { uint __i = (uint)RA; uint __n = (uint)IMM; if (__i > __n) __i = __n; pc += (long)pc[3 + __i]; $jump }");
+             Hot("Select", "RA = (uint)RD != 0 ? RB : RC; $next");
++            // Probe: debits a whole basic block. IMM is the block's cost.
++            Hot("Gas", "$gas -= (long)IMM; if ($gas < 0) RegRuntime.ThrowGas($th); $next");
+             Hot("Unreachable", "throw new Wacs.Core.Runtime.Types.TrapException(\"unreachable\");");
+ 
+             const string ret =
+@@ -249,10 +251,10 @@
+                 "{ ref RegFrame __f = ref $frames[--$sp]; $fn = __f.Fn; pc = __f.Pc; fp = __f.Fp; } " +
+                 "if (!ReferenceEquals($fn.Memory, $curMem)) { $reloadMem } " +
+                 "$jump";
+-            Hot("Ret0", ret);
+-            Hot("Ret1", "fp[0] = RA; " + ret);
+-            Hot("RetK", "fp[0] = IMM; " + ret);
+-            Hot("RetN", "{ ulong* __s = fp + IA; int __n = (int)IMM; for (int __i = 0; __i < __n; __i++) fp[__i] = __s[__i]; } " + ret);
++            Hot("Ret0", "$charge " + ret);
++            Hot("Ret1", "$charge fp[0] = RA; " + ret);
++            Hot("RetK", "$charge fp[0] = IMM; " + ret);
++            Hot("RetN", "$charge { ulong* __s = fp + IA; int __n = (int)IMM; for (int __i = 0; __i < __n; __i++) fp[__i] = __s[__i]; } " + ret);
+ 
+             const string pushFrame =
+                 "if ($sp >= $frames.Length || __nfp + __callee.FrameSize > $regEnd) RegRuntime.ThrowExhausted(); " +
+@@ -263,14 +265,14 @@
+                 "if (!ReferenceEquals(__callee.Memory, $curMem)) { $reloadMem } " +
+                 "$jump";
+             Hot("Call",
+-                "{ ulong* __nfp = fp + IA; var __callee = $fn.Funcs[(int)IMM]; " +
++                "$charge { ulong* __nfp = fp + IA; var __callee = $fn.Funcs[(int)IMM]; " +
+                 "if (__callee == null) { $sync __callee = RegRuntime.ResolveOrBridge($th, $fn, (int)IMM, __nfp); " +
+-                "if (__callee == null) { $reloadMem $next } } " +
++                "if (__callee == null) { $gasLoad $reloadMem $next } } " +
+                 pushFrame + " }");
+             Hot("CallIndirect",
+-                "{ ulong* __nfp = fp + IA; $sync " +
++                "$charge { ulong* __nfp = fp + IA; $sync " +
+                 "var __callee = RegRuntime.ResolveIndirectOrBridge($th, $fn, IMM, (uint)RB, __nfp); " +
+-                "if (__callee == null) { $reloadMem $next } " +
++                "if (__callee == null) { $gasLoad $reloadMem $next } " +
+                 pushFrame + " }");
+ 
+             // ---- globals ----------------------------------------------------------
+@@ -368,7 +370,10 @@
+         {
+             // $reloadMem and $sync expand to text that itself uses mode macros, so they
+             // go first.
+-            body = body.Replace("$reloadMem", mode["$reloadMem"]).Replace("$sync", mode["$sync"]);
++            body = body.Replace("$reloadMem", mode["$reloadMem"]).Replace("$sync", mode["$sync"])
++                       .Replace("$gasLoad", mode["$gasLoad"]).Replace("$exit", mode["$exit"]);
++            // The charge a block-ending instruction carries in its fourth operand field.
++            body = body.Replace("$charge", "if (GasFold) { $gas -= (long)(w1 >> 48); if ($gas < 0) RegRuntime.ThrowGas($th); }");
+             foreach (var kv in mode.OrderByDescending(k => k.Key.Length))
+                 body = body.Replace(kv.Key, kv.Value);
+             foreach (var (pattern, repl) in OperandMacros)
+@@ -380,7 +385,9 @@
+         {
+             ["$next"] = "pc += 3; continue;",
+             ["$jump"] = "continue;",
+-            ["$exit"] = "return;",
++            ["$exit"] = "th.Gas = gas; return;",
++            ["$gas"] = "gas",
++            ["$gasLoad"] = "gas = th.Gas;",
+             ["$fn"] = "fn",
+             ["$th"] = "th",
+             ["$sp"] = "sp",
+@@ -390,7 +397,7 @@
+             ["$memLen"] = "memLen",
+             ["$curMem"] = "curMem",
+             ["$reloadMem"] = "curMem = fn.Memory; mem = ref RegRuntime.MemRef(curMem); memLen = RegRuntime.MemLen(curMem);",
+-            ["$sync"] = "th.Sp = sp; th.Top = fp + fn.FrameSize;",
++            ["$sync"] = "th.Sp = sp; th.Top = fp + fn.FrameSize; th.Gas = gas;",
+         };
+ 
+         private static readonly Dictionary<string, string> ColdMode = new Dictionary<string, string>
+@@ -398,6 +405,7 @@
+             ["$next"] = "return;",
+             ["$jump"] = "return;",
+             ["$exit"] = "return;",
++            ["$gas"] = "", ["$gasLoad"] = "",
+             ["$fn"] = "", ["$th"] = "", ["$sp"] = "", ["$baseSp"] = "", ["$frames"] = "",
+             ["$regEnd"] = "", ["$memLen"] = "", ["$curMem"] = "", ["$reloadMem"] = "", ["$sync"] = "",
+         };
+@@ -407,6 +415,8 @@
+             ["$next"] = "pc += 3; goto __disp;",
+             ["$jump"] = "goto __disp;",
+             ["$exit"] = "return;",
++            ["$gas"] = "st.Gas",
++            ["$gasLoad"] = "",
+             ["$fn"] = "st.Fn",
+             ["$th"] = "st",
+             ["$sp"] = "st.Sp",
+@@ -507,6 +517,11 @@
+             // ---- dispatcher --------------------------------------------------------
+             sb.AppendLine("    internal static unsafe partial class RegDispatcher");
+             sb.AppendLine("    {");
++            sb.AppendLine("#if REGVM_GAS_FOLD");
++            sb.AppendLine("        private const bool GasFold = true;");
++            sb.AppendLine("#else");
++            sb.AppendLine("        private const bool GasFold = false;");
++            sb.AppendLine("#endif");
+             sb.AppendLine("        private const uint F32SignMask = 0x8000_0000u;");
+             sb.AppendLine("        private const uint F32NotSignMask = ~F32SignMask;");
+             sb.AppendLine("        private const ulong F64SignMask = 0x8000_0000_0000_0000ul;");
+@@ -545,8 +560,12 @@
+             sb.AppendLine("            MemoryInstance curMem = fn.Memory;");
+             sb.AppendLine("            ref byte mem = ref RegRuntime.MemRef(curMem);");
+             sb.AppendLine("            ulong memLen = RegRuntime.MemLen(curMem);");
++            sb.AppendLine("            long gas = th.Gas;");
+             sb.AppendLine("            while (true)");
+             sb.AppendLine("            {");
++            sb.AppendLine("#if REGVM_GAS_INSN");
++            sb.AppendLine("                if (--gas < 0) RegRuntime.ThrowGas(th);");
++            sb.AppendLine("#endif");
+             sb.AppendLine("                ulong w1 = pc[1];");
+             sb.AppendLine("                switch ((RegOp)pc[0])");
+             sb.AppendLine("                {");
+@@ -614,6 +633,9 @@
+             {
+                 sb.AppendLine($"        private static void H_{op.Name}(ulong* pc, ulong* fp, ref byte mem, RegThread st)");
+                 sb.AppendLine("        {");
++                sb.AppendLine("#if REGVM_GAS_INSN");
++                sb.AppendLine("            if (--st.Gas < 0) RegRuntime.ThrowGas(st);");
++                sb.AppendLine("#endif");
+                 sb.AppendLine("            ulong w1 = pc[1];");
+                 sb.AppendLine("            " + Expand(op.Body, TailMode));
+                 sb.AppendLine("            __disp:");
+diff -ru a/Wacs.Core/Wacs.Core/Compilation/RegVm/RegCompiler.cs b/Wacs.Core/Wacs.Core/Compilation/RegVm/RegCompiler.cs
+--- a/Wacs.Core/Wacs.Core/Compilation/RegVm/RegCompiler.cs
++++ b/Wacs.Core/Wacs.Core/Compilation/RegVm/RegCompiler.cs
+@@ -12,6 +12,10 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
++#if REGVM_GAS_BLOCK || REGVM_GAS_FOLD
++#define REGVM_GAS_BLOCKS
++#endif
++
+ using System;
+ using System.Collections.Generic;
+ using System.Linq;
+@@ -103,6 +107,55 @@
+ 
+         private bool _failed;
+ 
++#if REGVM_GAS_BLOCKS
++        // Probe: per-block metering. A block is a run of register code entered only at
++        // its first instruction and left only at its last. Its cost is the number of
++        // WebAssembly instructions lowered into it.
++        //   REGVM_GAS_BLOCK  the block starts with a Gas op that debits the cost
++        //   REGVM_GAS_FOLD   the block's last instruction debits the cost, carried in
++        //                    its fourth operand field; a block that falls through into
++        //                    a label, or costs more than the field holds, ends with a
++        //                    Gas op instead
++        private int _gasWord = -1;  // immediate of the open block's Gas op, or -1
++        private long _pending;      // cost of the open block so far
++        private bool _noGas;        // inside a branch's exit sequence, which costs nothing
++
++        private void AppendGas(ulong cost)
++        {
++#if NET8_0_OR_GREATER
++            _code.Add(_threaded ? (ulong)RegDispatcher.Handlers[(int)RegOp.Gas] : (ulong)RegOp.Gas);
++#else
++            _code.Add((ulong)RegOp.Gas);
++#endif
++            _code.Add(0);
++            _code.Add(cost);
++        }
++
++        /// <summary>
++        /// Ends the open block at the current position. Called after an instruction
++        /// that leaves the block (<paramref name="term"/> is where it starts) and
++        /// before a position that a branch can target.
++        /// </summary>
++        private void CloseBlock(int term = -1)
++        {
++            if (_pending > 0)
++            {
++#if REGVM_GAS_FOLD
++                if (term >= 0) _code[term + 1] |= (ulong)_pending << 48;
++                else AppendGas((ulong)_pending);
++#else
++                if (_gasWord < 0) { AppendGas(0); _gasWord = _code.Count - 1; }
++                _code[_gasWord] = (ulong)_pending;
++#endif
++            }
++            _gasWord = -1;
++            _pending = 0;
++        }
++
++        private static bool EndsBlock(RegOp op)
++            => op >= RegOp.Br && op <= RegOp.CallIndirect && op != RegOp.Select && op != RegOp.Gas;
++#endif
++
+         private RegCompiler(RegModule mod, int nloc, int results, bool threaded)
+         {
+             _mod = mod;
+@@ -304,6 +357,11 @@
+ 
+         private int Emit(RegOp op, int a = 0, int b = 0, int c = 0, int d = 0, ulong imm = 0)
+         {
++#if REGVM_GAS_FOLD
++            if (_pending > 0xFFFF && EndsBlock(op)) { AppendGas((ulong)_pending); _pending = 0; }
++#elif REGVM_GAS_BLOCK
++            if (_gasWord < 0 && !_noGas) { AppendGas(0); _gasWord = _code.Count - 1; }
++#endif
+             int at = _code.Count;
+ #if NET8_0_OR_GREATER
+             _code.Add(_threaded ? (ulong)RegDispatcher.Handlers[(int)op] : (ulong)op);
+@@ -313,6 +371,9 @@
+             _code.Add((ulong)(ushort)a | (ulong)(ushort)b << 16 | (ulong)(ushort)c << 32 | (ulong)(ushort)d << 48);
+             _code.Add(imm);
+             _last = at;
++#if REGVM_GAS_BLOCKS
++            if (EndsBlock(op)) CloseBlock(at);
++#endif
+             return at;
+         }
+ 
+@@ -582,6 +643,9 @@
+                     }
+                 }
+ 
++#if REGVM_GAS_BLOCKS
++                if (!dead) _pending += inst.Size;
++#endif
+                 var op = inst.Op.x00;
+                 byte b = (byte)op;
+ 
+@@ -607,6 +671,9 @@
+                         var ft = types.ResolveBlockType(((IBlockInstruction)inst).BlockType)!;
+                         int np = ft.ParameterTypes.Arity;
+                         EnterBlock(_h, np);
++#if REGVM_GAS_BLOCKS
++                        if (op == OpCode.Loop) CloseBlock();
++#endif
+                         var f = new Control
+                         {
+                             Target = (BlockTarget)inst,
+@@ -651,6 +718,9 @@
+                             int at = Emit(RegOp.Br);
+                             BranchTo(f, new Patch { Word = at + 2, Base = at, Valid = true });
+                         }
++#if REGVM_GAS_BLOCKS
++                        CloseBlock();
++#endif
+                         Resolve(f.ElsePatch, _code.Count);
+                         f.ElsePatch = default;
+                         f.HasElse = true;
+@@ -676,6 +746,9 @@
+                             if (_h != f.Height + f.Results) { _failed = true; break; }
+                             MaterializeTop(f.Results);
+                         }
++#if REGVM_GAS_BLOCKS
++                        CloseBlock();
++#endif
+                         int here = _code.Count;
+                         if (f.Kind == FrameKind.If && !f.HasElse)
+                             Resolve(f.ElsePatch, here);
+@@ -708,7 +781,13 @@
+                             // Skip the exit sequence when the condition is zero.
+                             var over = CondBranch(cond, whenTrue: false);
+                             _h--;
++#if REGVM_GAS_BLOCKS
++                            _noGas = true;
+                             Jump(f);
++                            _noGas = false;
++#else
++                            Jump(f);
++#endif
+                             Resolve(over, _code.Count);
+                             Label();
+                         }
+@@ -752,7 +831,13 @@
+                                 {
+                                     stub = _code.Count;
+                                     made[f] = stub;
++#if REGVM_GAS_BLOCKS
++                                    _noGas = true;
+                                     Jump(f);
++                                    _noGas = false;
++#else
++                                    Jump(f);
++#endif
+                                 }
+                                 _code[word] = (ulong)(long)(stub - at);
+                             }
+diff -ru a/Wacs.Core/Wacs.Core/Compilation/RegVm/RegRuntime.cs b/Wacs.Core/Wacs.Core/Compilation/RegVm/RegRuntime.cs
+--- a/Wacs.Core/Wacs.Core/Compilation/RegVm/RegRuntime.cs
++++ b/Wacs.Core/Wacs.Core/Compilation/RegVm/RegRuntime.cs
+@@ -201,8 +201,18 @@
+         public MemoryInstance? CurMem;
+         public ulong MemLen;
+ 
++        // Probe: gas left, and the limit it started from. The switch loop keeps the
++        // count in a local and writes it here around calls out and on exit.
++        public long Gas;
++        public readonly long GasLimit;
++        public readonly bool GasLog;
++
+         public RegThread(ExecContext ctx)
+         {
++            GasLimit = long.TryParse(Environment.GetEnvironmentVariable("WACS_PROBE_GAS"), out long limit) && limit > 0
++                ? limit : long.MaxValue;
++            Gas = GasLimit;
++            GasLog = Environment.GetEnvironmentVariable("WACS_PROBE_GAS_LOG") == "1";
+             Ctx = ctx;
+             var attrs = ctx.Attributes;
+             Frames = new RegFrame[Math.Max(attrs.MaxCallStack, 1)];
+@@ -315,6 +325,8 @@
+                 th.Fn = savedFn;
+                 th.CurMem = savedMem;
+                 th.MemLen = savedLen;
++                if (th.GasLog && savedTop == th.RegBase)
++                    Console.Error.WriteLine($"regvm gas used: {th.GasLimit - th.Gas}");
+             }
+ 
+             var rtypes = rf.ResultTypes;
+@@ -500,6 +512,10 @@
+         [MethodImpl(MethodImplOptions.NoInlining)]
+         public static void ThrowOutOfBounds(ulong ea, int width, ulong size)
+             => throw new TrapException($"out of bounds memory access (ea={ea}, width={width}, size={size})");
++
++        [MethodImpl(MethodImplOptions.NoInlining)]
++        public static void ThrowGas(RegThread th)
++            => throw new InsufficientGasException($"Invocation ran out of gas (limit:{th.GasLimit}).");
+ 
+         [MethodImpl(MethodImplOptions.NoInlining)]
+         public static void ThrowExhausted()
+diff -ru a/Wacs.Core/Wacs.Core/Wacs.Core.csproj b/Wacs.Core/Wacs.Core/Wacs.Core.csproj
+--- a/Wacs.Core/Wacs.Core/Wacs.Core.csproj
++++ b/Wacs.Core/Wacs.Core/Wacs.Core.csproj
+@@ -84,6 +84,11 @@
+     <DefineConstants>TRACE;</DefineConstants>
+   </PropertyGroup>
+ 
++  <!-- Probe: -p:RegGas=INSN or -p:RegGas=BLOCK selects a metered register dispatcher. -->
++  <PropertyGroup Condition=" '$(RegGas)' != '' ">
++    <DefineConstants>$(DefineConstants);REGVM_GAS_$(RegGas)</DefineConstants>
++  </PropertyGroup>
++
+   
+   <ItemGroup>
+     <PackageReference Include="FluentValidation" Version="11.10.0" />

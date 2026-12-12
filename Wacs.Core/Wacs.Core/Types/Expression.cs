@@ -16,7 +16,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Instructions;
 using Wacs.Core.OpCodes;
 using Wacs.Core.Runtime;
@@ -145,7 +144,7 @@ namespace Wacs.Core.Types
         {
             public Validator(ResultType resultType, bool isConstant = false)
             {
-                RuleFor(e => e).Custom((e, ctx) =>
+                RuleForSelf().Custom((e, ctx) =>
                 {
                     var validationContext = ctx.GetValidationContext();
                     

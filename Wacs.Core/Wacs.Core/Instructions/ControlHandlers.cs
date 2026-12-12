@@ -337,12 +337,17 @@ namespace Wacs.Core.Instructions
                     ctx.ReturnFrame(ctx.Frame);
                     ctx.Frame = popped.WasmFrame;
                 }
-                // After the loop ctx.Frame is the entry frame we set at the top. Return
-                // it + the entry rented array, then restore the outer caller's frame.
+                // After the loop ctx.Frame is the frame at the entry depth. A tail call
+                // there has already released the entry frame and its locals and put the
+                // callee's in their place, so release what is current, then restore the
+                // outer caller's frame.
+                var last = ctx.Frame;
+                if (System.Runtime.InteropServices.MemoryMarshal.TryGetArray<Value>(last.Locals, out var lastLocals)
+                    && lastLocals.Array != null)
+                    ArrayPool<Value>.Shared.Return(lastLocals.Array, clearArray: true);
+                ctx.ReturnFrame(last);
                 ctx.Frame = savedFrame;
                 ctx.SwitchPcBefore = savedPcBefore;
-                ctx.ReturnFrame(frame);
-                ArrayPool<Value>.Shared.Return(rented, clearArray: true);
             }
         }
     }

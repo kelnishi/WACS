@@ -5,12 +5,12 @@
 //
 //     http://www.apache.org/licenses/LICENSE-2.0
 
+using Wacs.Core.Validation;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.ComponentModel.Runtime.Parser;
 using Wacs.Core;
 using Wacs.Core.Runtime;
@@ -363,21 +363,15 @@ namespace Wacs.Console.Verbs
             runtime.BindHostFunction<Action<char>>(("env", "sayc"),
                 c => System.Console.Write(c));
 
-            // WASI Preview 1 binding. The `--wasi` flag is implicit in
-            // the legacy Wacs.Console behavior: WASI is always wired.
-            // Keep that for backward compatibility; future revs could
-            // make it explicit.
+            // WASI Preview 1 binding needs no `--wasi` flag here: it is
+            // wired whenever the module imports from the WASI module.
+            // A module with no such import cannot call a WASI function,
+            // so configuring and binding the host functions is skipped.
             var wasiArgs = new List<string> { wasmPath };
             wasiArgs.AddRange(opts.Args ?? Enumerable.Empty<string>());
-            var wasiConfig = Wasi.DefaultConfiguration();
-            wasiConfig.Arguments = wasiArgs;
-            wasiConfig.EnvironmentVariables = envVars;
-            wasiConfig.PreopenedDirectories = (opts.Directories
-                    ?? Enumerable.Empty<string>())
-                .Select(path => new PreopenedDirectory(wasiConfig, path))
-                .ToList();
-            using var wasi = new WASI.Preview1.Wasi(wasiConfig);
-            wasi.BindToRuntime(runtime);
+            using var wasi = ImportsWasiPreview1(module)
+                ? BindWasiPreview1(runtime, wasiArgs, envVars, opts.Directories)
+                : null;
 
             // --bind: load custom IBindable host packages.
             ApplyBindings(opts, runtime);
@@ -427,6 +421,32 @@ namespace Wacs.Console.Verbs
 
             return InvokeInterpreterEntry(opts, runtime, modInst,
                 moduleName, wasiArgs);
+        }
+
+        private const string WasiPreview1Module = "wasi_snapshot_preview1";
+
+        private static bool ImportsWasiPreview1(Wacs.Core.Module module)
+        {
+            foreach (var import in module.Imports)
+                if (import.ModuleName == WasiPreview1Module)
+                    return true;
+            return false;
+        }
+
+        private static WASI.Preview1.Wasi BindWasiPreview1(WasmRuntime runtime,
+            List<string> wasiArgs, Dictionary<string, string> envVars,
+            IEnumerable<string>? directories)
+        {
+            var wasiConfig = Wasi.DefaultConfiguration();
+            wasiConfig.Arguments = wasiArgs;
+            wasiConfig.EnvironmentVariables = envVars;
+            wasiConfig.PreopenedDirectories = (directories
+                    ?? Enumerable.Empty<string>())
+                .Select(path => new PreopenedDirectory(wasiConfig, path))
+                .ToList();
+            var wasi = new WASI.Preview1.Wasi(wasiConfig);
+            wasi.BindToRuntime(runtime);
+            return wasi;
         }
 
         private static int InvokeInterpreterEntry(RunOptions opts,

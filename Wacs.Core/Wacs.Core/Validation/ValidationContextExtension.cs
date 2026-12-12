@@ -13,8 +13,6 @@
 // limitations under the License.
 
 using System;
-using FluentValidation;
-using FluentValidation.Internal;
 
 namespace Wacs.Core.Validation
 {
@@ -45,7 +43,7 @@ namespace Wacs.Core.Validation
 
         public static ValidationContext<T> GetSubContext<T>(this IValidationContext parent, T child, int index = -1)
             where T : class
-            => new(child, parent.PropertyChain.AppendIndex(index).Append(child), new DefaultValidatorSelector())
+            => new(child, parent.PropertyChain.AppendIndex(index).Append(child))
             {
                 RootContextData =
                 {

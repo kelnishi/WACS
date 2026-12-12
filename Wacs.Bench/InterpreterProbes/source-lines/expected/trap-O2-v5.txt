@@ -1,0 +1,63 @@
+trap-O2-v5.wasm:	file format WASM
+
+.debug_line contents:
+debug_line[0x00000000]
+Line table prologue:
+    total_length: 0x000000bf
+          format: DWARF32
+         version: 5
+    address_size: 4
+ seg_select_size: 0
+ prologue_length: 0x00000037
+ min_inst_length: 1
+max_ops_per_inst: 1
+ default_is_stmt: 1
+       line_base: -5
+      line_range: 14
+     opcode_base: 13
+standard_opcode_lengths[DW_LNS_copy] = 0
+standard_opcode_lengths[DW_LNS_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_advance_line] = 1
+standard_opcode_lengths[DW_LNS_set_file] = 1
+standard_opcode_lengths[DW_LNS_set_column] = 1
+standard_opcode_lengths[DW_LNS_negate_stmt] = 0
+standard_opcode_lengths[DW_LNS_set_basic_block] = 0
+standard_opcode_lengths[DW_LNS_const_add_pc] = 0
+standard_opcode_lengths[DW_LNS_fixed_advance_pc] = 1
+standard_opcode_lengths[DW_LNS_set_prologue_end] = 0
+standard_opcode_lengths[DW_LNS_set_epilogue_begin] = 0
+standard_opcode_lengths[DW_LNS_set_isa] = 1
+include_directories[  0] = "."
+file_names[  0]:
+           name: "trap.c"
+      dir_index: 0
+   md5_checksum: 1a3345074a15ea1fcc9f75a1e8781f5d
+
+Address            Line   Column File   ISA Discriminator OpIndex Flags
+------------------ ------ ------ ------ --- ------------- ------- -------------
+0x0000000000000003     31     12      0   0             0       0  is_stmt prologue_end
+0x000000000000000b      0     12      0   0             0       0 
+0x000000000000000d     31     26      0   0             0       0 
+0x000000000000000e     31      5      0   0             0       0 
+0x000000000000000f     31      5      0   0             0       0  end_sequence
+0x0000000000000010     19      0      0   0             0       0  is_stmt
+0x000000000000001d     21     23      0   0             0       0  is_stmt prologue_end
+0x000000000000001e     21      5      0   0             0       0 
+0x0000000000000020      0      5      0   0             0       0 
+0x000000000000002e     22     17      0   0             0       0  is_stmt
+0x0000000000000031     22      9      0   0             0       0 
+0x0000000000000039     22     23      0   0             0       0 
+0x000000000000004c     21     30      0   0             0       0  is_stmt
+0x000000000000004f     23     18      0   0             0       0  is_stmt
+0x0000000000000059     23     15      0   0             0       0 
+0x000000000000005e      0     15      0   0             0       0 
+0x0000000000000062     21     23      0   0             0       0  is_stmt
+0x0000000000000068     21      5      0   0             0       0 
+0x000000000000006c     25      5      0   0             0       0  is_stmt
+0x000000000000006f     25      5      0   0             0       0  is_stmt end_sequence
+0x0000000000000070     12      0      0   0             0       0  is_stmt
+0x0000000000000075     13     24      0   0             0       0  is_stmt prologue_end
+0x0000000000000076     14     19      0   0             0       0  is_stmt
+0x0000000000000079     14      5      0   0             0       0 
+0x000000000000007a     14      5      0   0             0       0  end_sequence
+

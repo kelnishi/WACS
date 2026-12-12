@@ -115,7 +115,7 @@ Not directly implementable — design goals and scope documentation.
 | Subtype matching | [x] | `Validation/WasmValidationContext.cs` |
 | Instruction validation (type-checking stack) | [x] | `Validation/ValidationOpStack.cs` |
 | Control flow validation | [x] | `Validation/ValidationControlStack.cs` |
-| Module validation (all sections) | [x] | `Validation/Validation.cs` (FluentValidation) |
+| Module validation (all sections) | [x] | `Validation/Validation.cs` (rules in `Validation/Rules.cs`) |
 | Import/export type matching | [x] | `Validation/ValidationContextExtension.cs` |
 
 ---
