@@ -99,6 +99,9 @@ namespace Wacs.Core.Runtime
             // }
         }
 
+        /// <summary>The elements, for interpreters that check the index themselves.</summary>
+        internal Value[] Elements => _data;
+
         public ArrayIdx ArrayIndex { get; }
 
         public int Length => _data.Length;

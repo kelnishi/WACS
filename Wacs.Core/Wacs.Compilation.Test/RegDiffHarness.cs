@@ -182,6 +182,9 @@ namespace Wacs.Compilation.Test
         private static readonly (string Needle, string Class)[] MessageClasses =
         {
             ("out of bounds memory", "out-of-bounds memory access"),
+            ("out of bounds", "out-of-bounds access"),
+            ("null structure reference", "null reference"),
+            ("null array reference", "null reference"),
             ("divide by zero", "integer divide by zero"),
             ("integer overflow", "integer overflow"),
             ("overflow", "integer overflow"),

@@ -30,7 +30,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayNew() : base(ByteCode.ArrayNew, -1) { }
         
-        private TypeIdx X;
+        internal TypeIdx X;
 
         public int TypeIndex => (int)X.Value;
 
@@ -106,7 +106,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayNewDefault() : base(ByteCode.ArrayNewDefault) { }
         
-        private TypeIdx X;
+        internal TypeIdx X;
 
         public int TypeIndex => (int)X.Value;
 
@@ -171,7 +171,7 @@ namespace Wacs.Core.Instructions.GC
         public InstArrayNewFixed() : base(ByteCode.ArrayNewFixed) { }
         
         private uint N;
-        private TypeIdx X;
+        internal TypeIdx X;
 
         public int FixedCount => (int)N;
         public int TypeIndex => (int)X.Value;
@@ -251,8 +251,8 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayNewData() : base(ByteCode.ArrayNewData, -1) { }
         
-        private TypeIdx X;
-        private DataIdx Y;
+        internal TypeIdx X;
+        internal DataIdx Y;
 
         public int TypeIndex => (int)X.Value;
         public int DataIndex => (int)Y.Value;
@@ -359,7 +359,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayNewElem() : base(ByteCode.ArrayNewElem, -1) { }
         
-        private TypeIdx X;
+        internal TypeIdx X;
         private ElemIdx Y;
 
         public int TypeIndex => (int)X.Value;
@@ -453,7 +453,7 @@ namespace Wacs.Core.Instructions.GC
     public class InstArrayGet : InstructionBase
     {
         private readonly PackedExt Sx;
-        private TypeIdx X;
+        internal TypeIdx X;
 
         public PackedExt SignExtension => Sx;
         public int TypeIndex => (int)X.Value;
@@ -567,7 +567,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArraySet() : base(ByteCode.ArraySet, -3) { }
         
-        private TypeIdx X;
+        internal TypeIdx X;
 
         public int TypeIndex => (int)X.Value;
 
@@ -692,7 +692,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayFill() : base(ByteCode.ArrayFill, -4) { }
         
-        private TypeIdx X;
+        internal TypeIdx X;
 
         public int TypeIndex => (int)X.Value;
 
@@ -778,7 +778,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayCopy() : base(ByteCode.ArrayCopy, -5) { }
         
-        private TypeIdx X; //dest
+        internal TypeIdx X; //dest
         private TypeIdx Y; //src
 
         public int DstTypeIndex => (int)X.Value;
@@ -915,8 +915,8 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayInitData() : base(ByteCode.ArrayInitData, -4) { }
         
-        private TypeIdx X;
-        private DataIdx Y;
+        internal TypeIdx X;
+        internal DataIdx Y;
 
         public int TypeIndex => (int)X.Value;
         public int DataIndex => (int)Y.Value;
@@ -1054,7 +1054,7 @@ namespace Wacs.Core.Instructions.GC
     {
         public InstArrayInitElem() : base(ByteCode.ArrayInitElem, -4) { }
         
-        private TypeIdx X;
+        internal TypeIdx X;
         private ElemIdx Y;
 
         public int TypeIndex => (int)X.Value;

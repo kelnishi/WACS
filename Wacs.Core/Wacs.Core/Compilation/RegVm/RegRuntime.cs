@@ -135,14 +135,18 @@ namespace Wacs.Core.Compilation.RegVm
         /// <summary>True when the first word of each instruction is a handler address.</summary>
         public readonly bool Threaded;
 
+        /// <summary>True when the code reads or writes the reference file.</summary>
+        public readonly bool UsesRefs;
+
         private readonly ulong[] _code;
 #if !NET8_0_OR_GREATER
         private GCHandle _pin;
 #endif
 
         public RegFunction(RegModule mod, FunctionType type, int localCount, int frameSize,
-                           List<ulong> code, bool threaded)
+                           List<ulong> code, bool threaded, bool usesRefs = false)
         {
+            UsesRefs = usesRefs;
             Mod = mod;
             Funcs = mod.Funcs;
             Globals = mod.Globals;
@@ -194,12 +198,32 @@ namespace Wacs.Core.Compilation.RegVm
 
         public readonly bool Threaded;
 
+        public void EnsureRefs()
+        {
+            Refs ??= new Value[(int)(RegEnd - RegBase)];
+        }
+
         // Threaded dispatch keeps what the switch loop holds in locals here, because a
         // handler's only state is its four arguments.
         public int BaseSp;
         public RegFunction Fn = null!;
         public MemoryInstance? CurMem;
         public ulong MemLen;
+
+        /// <summary>
+        /// The reference file: one <see cref="Value"/> per register slot, at the same
+        /// index. A reference lives here and never in the unmanaged file, which the
+        /// collector does not scan. Allocated when the store's first function that uses
+        /// references is compiled.
+        /// </summary>
+        public Value[]? Refs;
+
+        /// <summary>
+        /// Upper bound, as an index into <see cref="Refs"/>, of the slots that can hold
+        /// a reference. Each function that uses references raises it on entry, so an
+        /// unwinding trap knows how far to clear.
+        /// </summary>
+        public int RefHigh;
 
         public RegThread(ExecContext ctx)
         {
@@ -211,6 +235,12 @@ namespace Wacs.Core.Compilation.RegVm
             RegEnd = RegBase + slots;
             Top = RegBase;
             Threaded = RegRuntime.UseThreaded(attrs);
+            var store = ctx.Store;
+            lock (store.RegThreads)
+            {
+                store.RegThreads.Add(new WeakReference<RegThread>(this));
+                if (store.RegRefCode) EnsureRefs();
+            }
         }
 
         ~RegThread()
@@ -233,6 +263,17 @@ namespace Wacs.Core.Compilation.RegVm
 #endif
         }
 
+        /// <summary>Slot <paramref name="r"/> of the frame at <paramref name="fp"/> in the reference file.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref Value Ref(RegThread th, ulong* fp, int r)
+        {
+#if NET8_0_OR_GREATER
+            return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(th.Refs!), (nint)(fp - th.RegBase) + r);
+#else
+            return ref th.Refs![(int)(fp - th.RegBase) + r];
+#endif
+        }
+
         // ---- compilation ---------------------------------------------------------
 
         /// <summary>
@@ -252,6 +293,8 @@ namespace Wacs.Core.Compilation.RegVm
         {
             var mod = func.Module.RegModule ??= new RegModule(ctx.Store, func.Module);
             var compiled = RegCompiler.TryCompile(func, mod, UseThreaded(ctx.Attributes));
+            if (compiled != null && compiled.UsesRefs)
+                EnableRefs(ctx.Store);
             func.RegCompiled = compiled;
             func.RegCompileState = compiled != null ? (byte)1 : (byte)2;
             if (compiled != null)
@@ -261,6 +304,22 @@ namespace Wacs.Core.Compilation.RegVm
                 int idx = (int)func.Index.Value;
                 if ((uint)idx < (uint)mod.Funcs.Length && ReferenceEquals(mod.Targets[idx], func))
                     mod.Funcs[idx] = compiled;
+            }
+        }
+
+        /// <summary>
+        /// Gives every thread over the store a reference file, before the first function
+        /// that needs one is published. Another thread can reach that function through a
+        /// direct call, which checks nothing.
+        /// </summary>
+        private static void EnableRefs(Store store)
+        {
+            if (store.RegRefCode) return;
+            lock (store.RegThreads)
+            {
+                store.RegRefCode = true;
+                foreach (var weak in store.RegThreads)
+                    if (weak.TryGetTarget(out var th)) th.EnsureRefs();
             }
         }
 
@@ -285,7 +344,8 @@ namespace Wacs.Core.Compilation.RegVm
             for (int i = ptypes.Length - 1; i >= 0; i--)
             {
                 var v = opStack.PopAny();
-                fp[i] = Is64(ptypes[i]) ? v.Data.UInt64 : v.Data.UInt32;
+                if (ptypes[i].IsRefType()) Ref(th, fp, i) = v;
+                else fp[i] = Is64(ptypes[i]) ? v.Data.UInt64 : v.Data.UInt32;
             }
             for (int i = rf.ParamCount; i < rf.LocalCount; i++)
                 fp[i] = 0;
@@ -298,6 +358,7 @@ namespace Wacs.Core.Compilation.RegVm
             ulong savedLen = th.MemLen;
             th.Top = fp + rf.FrameSize;
             th.BaseSp = savedSp;
+            bool returned = false;
             try
             {
 #if NET8_0_OR_GREATER
@@ -306,9 +367,18 @@ namespace Wacs.Core.Compilation.RegVm
                 else
 #endif
                     RegDispatcher.RunSwitch(th, rf, fp);
+                returned = true;
             }
             finally
             {
+                // A frame clears its reference slots when it returns. Frames a trap
+                // unwinds did not, so clear everything from this entry's frame up.
+                int lo = (int)(fp - th.RegBase);
+                if (th.RefHigh > lo)
+                {
+                    if (!returned) Array.Clear(th.Refs!, lo, th.RefHigh - lo);
+                    th.RefHigh = lo;
+                }
                 th.Top = savedTop;
                 th.Sp = savedSp;
                 th.BaseSp = savedBase;
@@ -319,7 +389,15 @@ namespace Wacs.Core.Compilation.RegVm
 
             var rtypes = rf.ResultTypes;
             for (int i = 0; i < rtypes.Length; i++)
-                Push(opStack, rtypes[i], fp[i]);
+            {
+                if (rtypes[i].IsRefType())
+                {
+                    ref Value slot = ref Ref(th, fp, i);
+                    opStack.PushValue(slot);
+                    slot = default;
+                }
+                else Push(opStack, rtypes[i], fp[i]);
+            }
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -415,7 +493,15 @@ namespace Wacs.Core.Compilation.RegVm
             var type = target.Type;
             var ptypes = type.ParameterTypes.Types;
             for (int i = 0; i < ptypes.Length; i++)
-                Push(opStack, ptypes[i], args[i]);
+            {
+                if (ptypes[i].IsRefType())
+                {
+                    ref Value slot = ref Ref(th, args, i);
+                    opStack.PushValue(slot);
+                    slot = default;
+                }
+                else Push(opStack, ptypes[i], args[i]);
+            }
 
             var savedFrame = ctx.Frame;
             ctx.Frame = fn.Mod.BridgeFrame;
@@ -435,7 +521,8 @@ namespace Wacs.Core.Compilation.RegVm
             for (int i = rtypes.Length - 1; i >= 0; i--)
             {
                 var v = opStack.PopAny();
-                args[i] = Is64(rtypes[i]) ? v.Data.UInt64 : v.Data.UInt32;
+                if (rtypes[i].IsRefType()) Ref(th, args, i) = v;
+                else args[i] = Is64(rtypes[i]) ? v.Data.UInt64 : v.Data.UInt32;
             }
         }
 

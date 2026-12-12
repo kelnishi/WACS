@@ -151,6 +151,16 @@ namespace Wacs.Compilation
             public bool Hot;
             /// <summary>True when the body touches nothing but pc, fp and its operands.</summary>
             public bool Pure;
+            /// <summary>Reference ops sit behind their own call in the switch loop.</summary>
+            public bool Ref;
+            /// <summary>
+            /// What the op does with operands A to D, then how control leaves it. Operand:
+            /// <c>n</c>/<c>N</c> reads/writes a numeric slot, <c>r</c>/<c>R</c> a reference
+            /// slot, <c>-</c> unused. Flow: <c>.</c> next, <c>b</c> may branch by IMM,
+            /// <c>h</c> may branch by IMM's high half, <c>j</c> jumps, <c>t</c> traps,
+            /// <c>s</c> is described by the verifier itself.
+            /// </summary>
+            public string Shape = "";
         }
 
         // Which numeric ops are cases of the switch loop. Arithmetic, bitwise and
@@ -325,7 +335,7 @@ namespace Wacs.Compilation
                 {
                     ops.Add(new Op
                     {
-                        Name = n.Name, Hot = hot, Pure = true,
+                        Name = n.Name, Hot = hot, Pure = true, Shape = "Nn--.",
                         Body = $"RA = {Pack(n.Ret, $"{f}({Unpack(n.ParamTypes[0], "RB")})")}; $next",
                     });
                     continue;
@@ -333,21 +343,101 @@ namespace Wacs.Compilation
                 string p0 = n.ParamTypes[0], p1 = n.ParamTypes[1];
                 ops.Add(new Op
                 {
-                    Name = n.Name, Hot = hot, Pure = true,
+                    Name = n.Name, Hot = hot, Pure = true, Shape = "Nnn-.",
                     Body = $"RA = {Pack(n.Ret, $"{f}({Unpack(p0, "RB")}, {Unpack(p1, "RC")})")}; $next",
                 });
                 ops.Add(new Op
                 {
-                    Name = n.Name + "_ri", Hot = hot, Pure = true,
+                    Name = n.Name + "_ri", Hot = hot, Pure = true, Shape = "Nn--.",
                     Body = $"RA = {Pack(n.Ret, $"{f}({Unpack(p0, "RB")}, {Unpack(p1, "IMM")})")}; $next",
                 });
                 ops.Add(new Op
                 {
-                    Name = n.Name + "_ir", Hot = false, Pure = true,
+                    Name = n.Name + "_ir", Hot = false, Pure = true, Shape = "Nn--.",
                     Body = $"RA = {Pack(n.Ret, $"{f}({Unpack(p0, "IMM")}, {Unpack(p1, "RB")})")}; $next",
                 });
             }
+
+            // ---- references and GC -------------------------------------------------
+            // Appended after the numerics so every existing op keeps its number. XA..XD
+            // name the same four operands in the reference file.
+            void Ref(string name, string shape, string body)
+                => ops.Add(new Op { Name = name, Body = body, Ref = true, Shape = shape });
+
+            Ref("MovRef", "Rr--.", "XA = XB; $next");
+            Ref("RefNull", "R---.", "XA = RegGc.Null((ValType)(uint)IMM); $next");
+            Ref("RefIsNull", "Nr--.", "RA = XB.Data.Ptr == long.MinValue ? 1UL : 0UL; $next");
+            Ref("SelectRef", "Rrrn.", "XA = (uint)RD != 0 ? XB : XC; $next");
+            Ref("ClearRefs", "----s", "RegGc.Clear($th, fp, IA, (int)IMM); $next");
+            Ref("EnterRefs", "----.", "RegGc.Enter($th, $fn, fp); $next");
+            Ref("GlobalGetRef", "R---.", "XA = $fn.Globals[(int)IMM].Value; $next");
+            Ref("GlobalSetRef", "r---.", "$fn.Globals[(int)IMM].Value = XA; $next");
+
+            Ref("StructNew", "----s", "RegGc.StructNew($th, $fn, fp, w1, IMM); $next");
+            Ref("StructNewDefault", "R---.", "XA = RegGc.StructNewDefault($th, $fn, IMM); $next");
+            // Reads: 64-bit, 32-bit, the four packed extensions, reference. The compiler
+            // adds the form's offset to the 64-bit op.
+            var gets = new (string suffix, string expr)[]
+            {
+                ("64", "$v.Data.UInt64"),
+                ("32", "(ulong)$v.Data.UInt32"),
+                ("S8", "(ulong)(uint)(int)(sbyte)$v.Data.Int32"),
+                ("S16", "(ulong)(uint)(int)(short)$v.Data.Int32"),
+                ("U8", "(ulong)(byte)$v.Data.Int32"),
+                ("U16", "(ulong)(ushort)$v.Data.Int32"),
+            };
+            const string field = "RegGc.Field(ref XB, (int)IMM)";
+            foreach (var (suffix, expr) in gets)
+                Ref("StructGet" + suffix, "Nr--.", $"RA = {expr.Replace("$v", field)}; $next");
+            Ref("StructGetRef", "Rr--.", $"XA = {field}; $next");
+            const string fieldA = "RegGc.Field(ref XA, (int)IMM)";
+            Ref("StructSet64", "rn--.", $"{fieldA}.Data.UInt64 = RB; $next");
+            Ref("StructSet32", "rn--.", $"{fieldA}.Data.UInt64 = (uint)RB; $next");
+            Ref("StructSetRef", "rr--.", $"{fieldA} = XB; $next");
+
+            Ref("ArrayNew", "----s", "RegGc.ArrayNew($th, $fn, fp, w1, IMM); $next");
+            Ref("ArrayNewDefault", "Rn--.", "XA = RegGc.ArrayNewDefault($th, $fn, IMM, (int)RB); $next");
+            Ref("ArrayNewData", "Rnn-.", "XA = RegGc.ArrayNewData($th, $fn, IMM, (uint)RB, (uint)RC); $next");
+            Ref("ArrayInitData", "----s", "RegGc.ArrayInitData($th, $fn, fp, IA, IMM); $next");
+            Ref("ArrayCopy", "----s", "RegGc.ArrayCopy($th, fp, IA); $next");
+            Ref("ArrayLen", "Nr--.", "RA = (ulong)(uint)RegGc.Len(ref XB); $next");
+            const string elem = "RegGc.Elem(ref XB, (uint)RC)";
+            foreach (var (suffix, expr) in gets)
+                Ref("ArrayGet" + suffix, "Nrn-.", $"RA = {expr.Replace("$v", elem)}; $next");
+            Ref("ArrayGetRef", "Rrn-.", $"XA = {elem}; $next");
+            const string elemA = "RegGc.Elem(ref XA, (uint)RB)";
+            Ref("ArraySet64", "rnn-.", $"{elemA}.Data.UInt64 = RC; $next");
+            Ref("ArraySet32", "rnn-.", $"{elemA}.Data.UInt64 = (uint)RC; $next");
+            Ref("ArraySetRef", "rnr-.", $"{elemA} = XC; $next");
+
+            foreach (var op in ops)
+                if (op.Shape.Length == 0) op.Shape = ShapeOf(op.Name);
             return ops;
+        }
+
+        /// <summary>Shapes of the ops written without one above.</summary>
+        private static string ShapeOf(string name)
+        {
+            switch (name)
+            {
+                case "Mov": return "Nn--.";
+                case "Const": return "N---.";
+                case "Br": return "----j";
+                case "BrZ": case "BrNz": case "BrI64Z": case "BrI64Nz": return "n---b";
+                case "Select": return "Nnnn.";
+                case "Unreachable": return "----t";
+                case "BrTable": case "Ret0": case "Ret1": case "RetK": case "RetN":
+                case "Call": case "CallIndirect": return "----s";
+                case "GlobalGet": case "MemorySize": return "N---.";
+                case "GlobalSet": return "n---.";
+                case "MemoryGrow": return "Nn--.";
+                case "MemoryCopy": case "MemoryFill": return "nnn-.";
+            }
+            if (name.StartsWith("Br") && name.EndsWith("_rr")) return "nn--b";
+            if (name.StartsWith("Br") && name.EndsWith("_ri")) return "n---h";
+            if (name.StartsWith("Load")) return "Nn--.";
+            if (name.StartsWith("Store")) return name.EndsWith("K") ? "n---." : "nn--.";
+            throw new System.InvalidOperationException("register op without a shape: " + name);
         }
 
         // ---------------------------------------------------------------------------
@@ -364,8 +454,18 @@ namespace Wacs.Compilation
             (@"\bIMM\b", "pc[2]"),
         };
 
+        private static readonly (string pattern, string repl)[] RefMacros =
+        {
+            (@"\bXA\b", "RegRuntime.Ref($th, fp, (ushort)w1)"),
+            (@"\bXB\b", "RegRuntime.Ref($th, fp, (ushort)(w1 >> 16))"),
+            (@"\bXC\b", "RegRuntime.Ref($th, fp, (ushort)(w1 >> 32))"),
+            (@"\bXD\b", "RegRuntime.Ref($th, fp, (int)(w1 >> 48))"),
+        };
+
         private static string Expand(string body, Dictionary<string, string> mode)
         {
+            foreach (var (pattern, repl) in RefMacros)
+                body = Regex.Replace(body, pattern, repl.Replace("$", "$$"));
             // $reloadMem and $sync expand to text that itself uses mode macros, so they
             // go first.
             body = body.Replace("$reloadMem", mode["$reloadMem"]).Replace("$sync", mode["$sync"]);
@@ -399,6 +499,16 @@ namespace Wacs.Compilation
             ["$jump"] = "return;",
             ["$exit"] = "return;",
             ["$fn"] = "", ["$th"] = "", ["$sp"] = "", ["$baseSp"] = "", ["$frames"] = "",
+            ["$regEnd"] = "", ["$memLen"] = "", ["$curMem"] = "", ["$reloadMem"] = "", ["$sync"] = "",
+        };
+
+        private static readonly Dictionary<string, string> RefMode = new Dictionary<string, string>
+        {
+            ["$next"] = "return;",
+            ["$jump"] = "return;",
+            ["$exit"] = "return;",
+            ["$fn"] = "fn", ["$th"] = "th",
+            ["$sp"] = "", ["$baseSp"] = "", ["$frames"] = "",
             ["$regEnd"] = "", ["$memLen"] = "", ["$curMem"] = "", ["$reloadMem"] = "", ["$sync"] = "",
         };
 
@@ -476,6 +586,12 @@ namespace Wacs.Compilation
             sb.AppendLine("        public static readonly short[] Primary = BuildPrimary();");
             sb.AppendLine("        /// <summary>Register op for a 0xFC saturating truncation, or -1.</summary>");
             sb.AppendLine("        public static readonly short[] Ext = BuildExt();");
+            sb.AppendLine("        /// <summary>Operand use and control flow of each op, read by the verifier.</summary>");
+            sb.AppendLine("        public static readonly string[] Shape =");
+            sb.AppendLine("        {");
+            foreach (var op in ops)
+                sb.AppendLine($"            \"{op.Shape}\", // {op.Name}");
+            sb.AppendLine("        };");
             sb.AppendLine("        /// <summary>Operand count of the primary numeric opcode (0 when unmapped).</summary>");
             sb.AppendLine("        public static readonly byte[] PrimaryArity = BuildPrimaryArity();");
             sb.AppendLine("        private static short[] BuildPrimary()");
@@ -558,7 +674,8 @@ namespace Wacs.Compilation
                 sb.AppendLine("                    }");
             }
             sb.AppendLine("                    default:");
-            sb.AppendLine("                        Cold(pc, fp);");
+            sb.AppendLine("                        if (pc[0] >= (ulong)RegOp.MovRef) RefOps(th, fn, pc, fp);");
+            sb.AppendLine("                        else Cold(pc, fp);");
             sb.AppendLine("                        pc += 3;");
             sb.AppendLine("                        continue;");
             sb.AppendLine("                }");
@@ -573,11 +690,31 @@ namespace Wacs.Compilation
             sb.AppendLine("            ulong w1 = pc[1];");
             sb.AppendLine("            switch ((RegOp)pc[0])");
             sb.AppendLine("            {");
-            foreach (var op in ops.Where(o => !o.Hot))
+            foreach (var op in ops.Where(o => !o.Hot && !o.Ref))
             {
                 sb.AppendLine($"                case RegOp.{op.Name}:");
                 sb.AppendLine("                {");
                 sb.AppendLine("                    " + Expand(op.Body, ColdMode));
+                sb.AppendLine("                }");
+            }
+            sb.AppendLine("                default:");
+            sb.AppendLine("                    throw new InvalidOperationException($\"Register interpreter: bad opcode {pc[0]}\");");
+            sb.AppendLine("            }");
+            sb.AppendLine("        }");
+            sb.AppendLine();
+
+            // Reference ops of the switch loop.
+            sb.AppendLine("        [MethodImpl(MethodImplOptions.NoInlining)]");
+            sb.AppendLine("        private static void RefOps(RegThread th, RegFunction fn, ulong* pc, ulong* fp)");
+            sb.AppendLine("        {");
+            sb.AppendLine("            ulong w1 = pc[1];");
+            sb.AppendLine("            switch ((RegOp)pc[0])");
+            sb.AppendLine("            {");
+            foreach (var op in ops.Where(o => o.Ref))
+            {
+                sb.AppendLine($"                case RegOp.{op.Name}:");
+                sb.AppendLine("                {");
+                sb.AppendLine("                    " + Expand(op.Body, RefMode));
                 sb.AppendLine("                }");
             }
             sb.AppendLine("                default:");

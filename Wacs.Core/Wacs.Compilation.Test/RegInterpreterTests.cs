@@ -1199,12 +1199,12 @@ namespace Wacs.Compilation.Test
         // Functions using reference types stay on the switch runtime.
         private const string MixedWat = @"(module
   (func $sw_leaf (export ""sw_leaf"") (param i32) (result i32)
-    local.get 0 ref.null func ref.is_null i32.add)
+    local.get 0 ref.null eq ref.null eq ref.eq i32.add)
   (func $sw_pair (param i64 f32 f64) (result f64 i32 f32 i64)
-    local.get 2 ref.null extern ref.is_null local.get 1 local.get 0)
+    local.get 2 ref.null eq ref.null eq ref.eq local.get 1 local.get 0)
   (func $reg_leaf (param i32) (result i32) local.get 0 i32.const 3 i32.mul)
   (func $sw_even (export ""sw_even"") (param i32) (result i32)
-    ref.null func ref.is_null drop
+    ref.null eq ref.null eq ref.eq drop
     local.get 0 i32.eqz
     if (result i32) i32.const 1 else local.get 0 i32.const 1 i32.sub call $reg_odd end)
   (func $reg_odd (export ""reg_odd"") (param i32) (result i32)
@@ -1214,7 +1214,7 @@ namespace Wacs.Compilation.Test
   (func (export ""reg_calls_sw"") (param i32) (result i32)
     local.get 0 call $sw_leaf i32.const 2 i32.mul)
   (func (export ""sw_calls_reg"") (param i32) (result i32)
-    ref.null func ref.is_null drop
+    ref.null eq ref.null eq ref.eq drop
     local.get 0 call $reg_leaf i32.const 1 i32.add)
   (func (export ""reg_live"") (param i32 i32) (result i32)
     (local $t i32)
@@ -1228,12 +1228,12 @@ namespace Wacs.Compilation.Test
   (func (export ""reg_pair"") (param i64 f32 f64) (result f64 i32 f32 i64)
     local.get 0 local.get 1 local.get 2 call $sw_pair)
   (func $sw_div (param i32) (result i32)
-    ref.null func ref.is_null drop local.get 0 i32.const 0 i32.div_s)
+    ref.null eq ref.null eq ref.eq drop local.get 0 i32.const 0 i32.div_s)
   (func (export ""reg_calls_trapping_sw"") (param i32) (result i32)
     local.get 0 call $sw_div i32.const 1 i32.add)
   (func (export ""sw_calls_reg_loop"") (param i32) (result i32)
     (local $s i32)
-    ref.null func ref.is_null drop
+    ref.null eq ref.null eq ref.eq drop
     loop
       local.get $s local.get 0 call $reg_leaf i32.add local.set $s
       local.get 0 i32.const 1 i32.sub local.tee 0
@@ -1544,7 +1544,7 @@ namespace Wacs.Compilation.Test
   (func (export ""poke"") (param i32 i32) local.get 0 local.get 1 i32.store)
   (func (export ""size"") (result i32) memory.size)
   (func (export ""triple"") (param i32) (result i32) local.get 0 i32.const 3 i32.mul)
-  (func (export ""swfunc"") (param i32) (result i32) local.get 0 ref.null func ref.is_null i32.add))";
+  (func (export ""swfunc"") (param i32) (result i32) local.get 0 ref.null eq ref.null eq ref.eq i32.add))";
 
         private const string ModuleBWat = @"(module
   (import ""A"" ""mem"" (memory 1 4))
@@ -2456,7 +2456,7 @@ namespace Wacs.Compilation.Test
   (global $h (mut i64) (i64.const 100))
   (func $change (global.set $g (i32.mul (global.get $g) (i32.const 10)))
                 (global.set $h (i64.add (global.get $h) (i64.const 1))))
-  (func $sw_change (result i32) ref.null func ref.is_null drop
+  (func $sw_change (result i32) ref.null eq ref.null eq ref.eq drop
     global.get $g i32.const 7 i32.add global.set $g global.get $g)
   (func (export ""f"") (result i32 i32 i64 i32 i64)
     global.get $g
@@ -2498,7 +2498,7 @@ namespace Wacs.Compilation.Test
   (import ""env"" ""h"" (func $h (type $ii)))
   (table 4 funcref)
   (elem (i32.const 0) $h $sw $reg $sw_pair_wrapper)
-  (func $sw (type $ii) local.get 0 ref.null func ref.is_null i32.add)
+  (func $sw (type $ii) local.get 0 ref.null eq ref.null eq ref.eq i32.add)
   (func $reg (type $ii) local.get 0 i32.const 5 i32.mul)
   (func $sw_pair_wrapper (type $ii) local.get 0 call $reg call $sw)
   (func (export ""ci"") (param i32 i32) (result i32)

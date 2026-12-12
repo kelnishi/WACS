@@ -29,7 +29,7 @@ register interpreter removes each one.
 | Cost in the switch runtime | What the register interpreter does |
 |---|---|
 | `local.get`, constants and `local.set`/`tee` are 55% of the instructions CoreMark executes, and each is a full dispatch that only moves a value. | They become operands. CoreMark executes 2.4× fewer instructions as register code. |
-| A `Value` is 24 bytes and holds a GC reference, so every push stores a type tag and every copy runs a write barrier. | Registers are untagged `ulong` slots in unmanaged memory. Validation has already fixed every type. |
+| A `Value` is 32 bytes and holds a GC reference, so every push stores a type tag and every copy runs a write barrier. | Registers are untagged `ulong` slots in unmanaged memory. Validation has already fixed every type. |
 | A call rents and clears a locals array, pushes a frame object and copies arguments. | The callee's frame overlays the caller's argument slots. A call writes three words and zeroes the callee's declared locals. |
 
 ## Register code
@@ -66,11 +66,46 @@ it is a slot, an alias of a local, or a constant. Four rewrites follow from that
 Aliases and constants are written to their slots at block boundaries and before a local they alias is overwritten,
 so every control-flow join sees plain slots.
 
-A function is compiled only if everything in it is covered. Numeric instructions, locals, numeric globals, `block`,
+A function is compiled only if everything in it is covered. Numeric instructions, locals, globals, `block`,
 `loop`, `if`, branches, `br_table`, `select`, `call`, `call_indirect`, `return`, and loads, stores, `memory.size`,
-`memory.grow`, `memory.copy` and `memory.fill` on an unshared 32-bit memory 0 are covered. A function with reference
-types, GC, exceptions, SIMD, atomics, tail calls, table instructions, `memory.init`, `data.drop` or another memory
-stays on the switch runtime, and so does one whose signature, locals or block types are not numeric.
+`memory.grow`, `memory.copy` and `memory.fill` on an unshared 32-bit memory 0 are covered, and so are the reference
+and GC instructions listed under [References](#references). A function with exceptions, SIMD, atomics, tail calls,
+table instructions, `memory.init`, `data.drop`, another memory or any other reference instruction stays on the
+switch runtime, and so does one whose signature, locals or block types include `v128`.
+
+## References
+
+A reference in WACS is a `Value`: a type tag, a pointer word and an object the collector must see. An untagged
+`ulong` in unmanaged memory cannot hold one, so references live in a second file.
+
+- **The reference file** (`RegThread.Refs`) is a `Value[]` indexed by the same slot number as the numeric file. A
+  slot has a numeric half and a reference half, and the compiler assigns slots the same way for both. The array is
+  allocated when the store's first function that uses references compiles, for every thread over that store; a
+  module without such a function never pays for it. With the default `RegisterFileSlots` it is 8 MiB.
+- **Classes are fixed at compile time.** The compiler tracks, per stack entry and per local, whether it is a number
+  or a reference, and emits `Mov` or `MovRef` accordingly. No instruction tests a class at run time.
+- **Reference ops follow the numeric ops** in `RegOp`. In the switch loop they run in one non-inlined function
+  reached from the default case, which keeps them out of the loop's frame; in tail-threaded mode each has its own
+  handler.
+- **A frame clears its reference slots when it returns** (`ClearRefs`), so a dead frame keeps no object alive. A
+  function that uses references starts with `EnterRefs`, which raises the thread's high-water mark; a trap that
+  unwinds register frames clears the reference file from the entry frame up to that mark.
+- **Covered:** `ref.null`, `ref.is_null`, `select` on references, reference globals, parameters, locals and results,
+  `struct.new`, `struct.new_default`, `struct.get`, `struct.get_s`, `struct.get_u`, `struct.set`, `array.new`,
+  `array.new_default`, `array.new_data`, `array.get`, `array.get_s`, `array.get_u`, `array.set`, `array.len`,
+  `array.copy` and `array.init_data`. Casts and tests, `ref.eq`, `ref.func`, `call_ref`, `i31`, `array.fill`,
+  `array.new_fixed` and `array.new_elem` are not, and a function using one stays on the switch runtime.
+
+### The verifier
+
+`RegVerifier.Verify` checks every function's register code before it is installed, because a reference read from
+the numeric file, or a number read as a reference, corrupts memory the collector owns. It shares no state with the
+compiler: it reads the emitted words and the per-op shape table, and runs a forward dataflow over a slot lattice of
+undefined, numeric, reference and mixed. It rejects a read of a slot in the wrong class or undefined on some path,
+a global of the wrong class, and an operand outside the frame. A rejected function stays on the switch runtime.
+
+The verifier checks slot classes. The form of a `struct.get` or `array.get` comes from the module's validated type
+section, which the verifier does not re-derive.
 
 ## Dispatch
 
@@ -173,5 +208,6 @@ clock with a scripted one and prints a hash of linear memory, which must match a
 | Suite | What it checks |
 |---|---|
 | `Spec.Test`, theories `RunWastOnRegister` and `RunWastOnRegisterTail` | The WebAssembly 3.0 test suite, 255 files, in each dispatch mode. |
+| `Wacs.Compilation.Test`, `RegGcTests` | Reference and GC code against the switch runtime: joins, `select`, multi-value results, globals, packed fields, calls across tiers, null and bounds traps; a trap leaves the reference file empty. |
 | `Wacs.Compilation.Test`, `RegInterpreterTests` | 46 differential tests against the switch runtime: fusion hazards, control flow, calls across tiers and modules, exceptions through register frames, host re-entry, memory edges, numerics. |
 | `Wacs.Core.Test`, `AotAcceptanceTests` | A NativeAOT publish reports no IL warnings from `Wacs.Core` sources. |

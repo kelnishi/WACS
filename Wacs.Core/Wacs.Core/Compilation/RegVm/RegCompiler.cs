@@ -17,6 +17,8 @@ using System.Collections.Generic;
 using System.Linq;
 using Wacs.Core.Instructions;
 using Wacs.Core.Instructions.Numeric;
+using Wacs.Core.Instructions.GC;
+using Wacs.Core.Instructions.Reference;
 using Wacs.Core.OpCodes;
 using Wacs.Core.Runtime.Types;
 using Wacs.Core.Types;
@@ -67,6 +69,8 @@ namespace Wacs.Core.Compilation.RegVm
             public int Height;      // stack height below the block's parameters
             public int Params;
             public int Results;
+            public ValType[] ParamTypes = Array.Empty<ValType>();
+            public ValType[] ResultTypes = Array.Empty<ValType>();
             public int Start;       // loop: code position of the loop head
             public Patch ElsePatch;
             public bool HasElse;
@@ -87,6 +91,17 @@ namespace Wacs.Core.Compilation.RegVm
         private byte[] _kind = new byte[16];
         private ulong[] _val = new ulong[16];
         private int[] _prod = new int[16];
+        // True when the entry is a reference: it lives in the reference file.
+        private bool[] _ref = new bool[16];
+
+        // Class of each parameter and local, and the range of slots that ever hold
+        // a reference. A return clears that range so a dead frame keeps nothing alive.
+        private bool[] _refLocal = Array.Empty<bool>();
+        private ValType[] _resultTypes = Array.Empty<ValType>();
+        private bool _refResults;
+        private int _refLo = int.MaxValue, _refHi = -1;
+        private List<int>? _clears;
+        private bool _anyRef;
         private int _h;
         private int _maxH;
 
@@ -120,8 +135,8 @@ namespace Wacs.Core.Compilation.RegVm
             if (!mod.MemoryEligible) return null;
 
             var type = func.Type;
-            if (!AllNumeric(type.ParameterTypes.Types) || !AllNumeric(type.ResultType.Types)) return null;
-            if (!AllNumeric(func.Locals)) return null;
+            if (!AllSlotTypes(type.ParameterTypes.Types) || !AllSlotTypes(type.ResultType.Types)) return null;
+            if (!AllSlotTypes(func.Locals)) return null;
 
             int nloc = type.ParameterTypes.Arity + func.Locals.Length;
             if (nloc >= ushort.MaxValue) return null;
@@ -130,13 +145,33 @@ namespace Wacs.Core.Compilation.RegVm
             if (!Eligible(insts, mod)) return null;
 
             var c = new RegCompiler(mod, nloc, type.ResultType.Arity, threaded);
+            c._resultTypes = type.ResultType.Types;
+            c._refLocal = new bool[nloc];
+            int np = type.ParameterTypes.Arity;
+            for (int i = 0; i < nloc; i++)
+            {
+                var t = i < np ? type.ParameterTypes.Types[i] : func.Locals[i - np];
+                if (t.IsRefType()) { c._refLocal[i] = true; c.NoteRef(i); }
+            }
+            foreach (var t in c._resultTypes)
+                if (t.IsRefType()) c._refResults = true;
+            c._anyRef = c._refResults || c._refHi >= 0 || UsesRefs(insts, mod);
+            if (c._anyRef) c.Emit(RegOp.EnterRefs);
+            // A reference local starts as the null of its type.
+            for (int i = np; i < nloc; i++)
+                if (c._refLocal[i]) c.Emit(RegOp.RefNull, i, imm: (ulong)(uint)func.Locals[i - np]);
+            c.Label();
+
             c.Run(insts);
             if (c._failed) return null;
 
             int frameSize = Math.Max(nloc + c._maxH, Math.Max(c._results, 1));
             if (frameSize >= ushort.MaxValue) return null;
+            c.PatchClears();
 
-            return new RegFunction(mod, type, nloc, frameSize, c._code, threaded);
+            var rf = new RegFunction(mod, type, nloc, frameSize, c._code, threaded, c._anyRef);
+            if (!RegVerifier.Verify(rf, func.Locals)) return null;
+            return rf;
         }
 
         private static bool IsNumeric(ValType t)
@@ -150,7 +185,44 @@ namespace Wacs.Core.Compilation.RegVm
         }
 
         private static bool NumericSignature(FunctionType? ft)
-            => ft != null && AllNumeric(ft.ParameterTypes.Types) && AllNumeric(ft.ResultType.Types);
+            => ft != null && AllSlotTypes(ft.ParameterTypes.Types) && AllSlotTypes(ft.ResultType.Types);
+
+        /// <summary>A type a register can hold: numeric, or a reference.</summary>
+        private static bool SlotType(ValType t) => IsNumeric(t) || t.IsRefType();
+
+        private static bool AllSlotTypes(ValType[] types)
+        {
+            foreach (var t in types)
+                if (!SlotType(t)) return false;
+            return true;
+        }
+
+        private void NoteRef(int slot)
+        {
+            if (slot < _refLo) _refLo = slot;
+            if (slot > _refHi) _refHi = slot;
+        }
+
+        /// <summary>Clears the frame's reference slots ahead of a return.</summary>
+        private void EmitClear()
+        {
+            if (!_anyRef) return;
+            (_clears ??= new List<int>()).Add(Emit(RegOp.ClearRefs));
+        }
+
+        // The range is known only once the whole body is compiled.
+        private void PatchClears()
+        {
+            if (_clears == null) return;
+            int lo = _refResults ? Math.Max(_refLo, _results) : _refLo;
+            int n = _refHi < 0 ? 0 : Math.Max(_refHi - lo + 1, 0);
+            if (n == 0) lo = 0;
+            foreach (int at in _clears)
+            {
+                _code[at + 1] = (ulong)(ushort)lo;
+                _code[at + 2] = (ulong)n;
+            }
+        }
 
         // ------------------------------------------------------------------------
         // Eligibility
@@ -198,7 +270,15 @@ namespace Wacs.Core.Compilation.RegVm
                         break;
                     case OpCode.Select:
                     case OpCode.SelectT:
-                        if (!(inst is InstSelect sel) || !AllNumeric(sel.Types)) return false;
+                        if (!(inst is InstSelect sel) || !AllSlotTypes(sel.Types)) return false;
+                        break;
+                    case OpCode.RefNull:
+                        if (!(inst is InstRefNull)) return false;
+                        break;
+                    case OpCode.RefIsNull:
+                        break;
+                    case OpCode.FB:
+                        if (!GcEligible(inst, mod)) return false;
                         break;
                     case OpCode.LocalGet:
                         if (!(inst is InstLocalGet)) return false;
@@ -295,8 +375,104 @@ namespace Wacs.Core.Compilation.RegVm
         {
             if ((uint)idx >= (uint)mod.Globals.Length) return false;
             var g = mod.Globals[idx];
-            return IsNumeric(g.Type.ContentType) && !g.IsThreadLocal;
+            return SlotType(g.Type.ContentType) && !g.IsThreadLocal;
         }
+
+        /// <summary>
+        /// True when the body can put a reference in a slot. Decided before the pass,
+        /// because a return compiled early has to clear slots a later instruction uses.
+        /// </summary>
+        private static bool UsesRefs(InstructionBase[] insts, RegModule mod)
+        {
+            var types = mod.Instance.Types;
+            foreach (var inst in insts)
+            {
+                switch (inst.Op.x00)
+                {
+                    case OpCode.FB:
+                    case OpCode.RefNull:
+                    case OpCode.RefIsNull:
+                        return true;
+                    case OpCode.GlobalGet:
+                        if (mod.Globals[((InstGlobalGet)inst).GetIndex()].Type.ContentType.IsRefType()) return true;
+                        break;
+                    case OpCode.Call:
+                        if (HasRef(mod.Targets[((InstCall)inst).X.Value].Type)) return true;
+                        break;
+                    case OpCode.CallIndirect:
+                        if (HasRef(types[(TypeIdx)((InstCallIndirect)inst).TypeIndex].Expansion as FunctionType)) return true;
+                        break;
+                    case OpCode.Block:
+                    case OpCode.Loop:
+                    case OpCode.If:
+                        if (HasRef(types.ResolveBlockType(((IBlockInstruction)inst).BlockType))) return true;
+                        break;
+                    case OpCode.Select:
+                    case OpCode.SelectT:
+                        foreach (var t in ((InstSelect)inst).Types)
+                            if (t.IsRefType()) return true;
+                        break;
+                }
+            }
+            return false;
+        }
+
+        private static bool HasRef(FunctionType? ft)
+        {
+            if (ft == null) return false;
+            foreach (var t in ft.ParameterTypes.Types) if (t.IsRefType()) return true;
+            foreach (var t in ft.ResultType.Types) if (t.IsRefType()) return true;
+            return false;
+        }
+
+        private static bool GcEligible(InstructionBase inst, RegModule mod)
+        {
+            var types = mod.Instance.Types;
+            switch (inst.Op.xFB)
+            {
+                case GcCode.StructNew:
+                    return inst is InstStructNew sn && StructOk(types, sn.X);
+                case GcCode.StructNewDefault:
+                    return inst is InstStructNewDefault sd && StructOk(types, sd.X);
+                case GcCode.StructGet:
+                case GcCode.StructGetS:
+                case GcCode.StructGetU:
+                    return inst is InstStructGet sg && StructOk(types, sg.X);
+                case GcCode.StructSet:
+                    return inst is InstStructSet ss && StructOk(types, ss.X);
+                case GcCode.ArrayNew:
+                    return inst is InstArrayNew an && ArrayOk(types, an.X);
+                case GcCode.ArrayNewDefault:
+                    return inst is InstArrayNewDefault ad && ArrayOk(types, ad.X);
+                case GcCode.ArrayNewData:
+                    return inst is InstArrayNewData nd && ArrayOk(types, nd.X);
+                case GcCode.ArrayGet:
+                case GcCode.ArrayGetS:
+                case GcCode.ArrayGetU:
+                    return inst is InstArrayGet ag && ArrayOk(types, ag.X);
+                case GcCode.ArraySet:
+                    return inst is InstArraySet aset && ArrayOk(types, aset.X);
+                case GcCode.ArrayLen:
+                    return inst is InstArrayLen;
+                case GcCode.ArrayCopy:
+                    return inst is InstArrayCopy;
+                case GcCode.ArrayInitData:
+                    return inst is InstArrayInitData id && ArrayOk(types, id.X);
+                default:
+                    return false;
+            }
+        }
+
+        private static bool StructOk(TypesSpace types, TypeIdx x)
+        {
+            if (!(types[x].Expansion is StructType st)) return false;
+            foreach (var f in st.FieldTypes)
+                if (!SlotType(f.UnpackType())) return false;
+            return true;
+        }
+
+        private static bool ArrayOk(TypesSpace types, TypeIdx x)
+            => types[x].Expansion is ArrayType at && SlotType(at.ElementType.UnpackType());
 
         // ------------------------------------------------------------------------
         // Emission
@@ -351,14 +527,17 @@ namespace Wacs.Core.Compilation.RegVm
             Array.Resize(ref _kind, n);
             Array.Resize(ref _val, n);
             Array.Resize(ref _prod, n);
+            Array.Resize(ref _ref, n);
         }
 
-        private int Push(byte kind, ulong val)
+        private int Push(byte kind, ulong val, bool isRef = false)
         {
             if (_h == _kind.Length) Grow();
             _kind[_h] = kind;
             _val[_h] = val;
             _prod[_h] = -1;
+            _ref[_h] = isRef;
+            if (isRef && kind == T) NoteRef(Slot(_h));
             _h++;
             if (_h > _maxH) _maxH = _h;
             return _h - 1;
@@ -366,6 +545,27 @@ namespace Wacs.Core.Compilation.RegVm
 
         /// <summary>Pushes a temporary and returns its slot.</summary>
         private int PushT() => Slot(Push(T, 0));
+
+        /// <summary>Pushes a reference temporary and returns its slot.</summary>
+        private int PushR() => Slot(Push(T, 0, isRef: true));
+
+        private void PushLocal(int x) => Push(L, (ulong)x, _refLocal[x]);
+
+        /// <summary>Records the classes of the entries a label leaves on the stack.</summary>
+        private void SetClasses(int at, ValType[] types)
+        {
+            for (int i = 0; i < types.Length; i++)
+            {
+                _ref[at + i] = types[i].IsRefType();
+                if (_ref[at + i]) NoteRef(Slot(at + i));
+            }
+        }
+
+        private void Move(int dst, int src, bool isRef)
+        {
+            if (isRef) { NoteRef(dst); Emit(RegOp.MovRef, dst, src); }
+            else Emit(RegOp.Mov, dst, src);
+        }
 
         /// <summary>
         /// Register that holds entry <paramref name="p"/>. A constant is loaded into
@@ -388,7 +588,7 @@ namespace Wacs.Core.Compilation.RegVm
         /// <summary>Moves entry <paramref name="p"/> into its own slot if it is not there.</summary>
         private void Materialize(int p)
         {
-            if (_kind[p] == L) Emit(RegOp.Mov, Slot(p), (int)_val[p]);
+            if (_kind[p] == L) Move(Slot(p), (int)_val[p], _ref[p]);
             else if (_kind[p] == K) Emit(RegOp.Const, Slot(p), imm: _val[p]);
             else return;
             _kind[p] = T;
@@ -403,8 +603,8 @@ namespace Wacs.Core.Compilation.RegVm
         {
             switch (_kind[p])
             {
-                case T: if (Slot(p) != dst) Emit(RegOp.Mov, dst, Slot(p)); break;
-                case L: Emit(RegOp.Mov, dst, (int)_val[p]); break;
+                case T: if (Slot(p) != dst) Move(dst, Slot(p), _ref[p]); break;
+                case L: Move(dst, (int)_val[p], _ref[p]); break;
                 default: Emit(RegOp.Const, dst, imm: _val[p]); break;
             }
         }
@@ -479,6 +679,20 @@ namespace Wacs.Core.Compilation.RegVm
         private void EmitReturn()
         {
             int r = _results;
+            if (_refResults)
+            {
+                // Results of either class go down to the frame's first slots in
+                // their own file; the return itself then carries nothing.
+                int first0 = _h - r;
+                for (int p = first0; p < _h; p++)
+                    CopyOut(p, Slot(p));
+                for (int k = 0; k < r; k++)
+                    if (Slot(first0 + k) != k) Move(k, Slot(first0 + k), _resultTypes[k].IsRefType());
+                EmitClear();
+                Emit(RegOp.Ret0);
+                return;
+            }
+            EmitClear();
             if (r == 0)
             {
                 Emit(RegOp.Ret0);
@@ -614,6 +828,8 @@ namespace Wacs.Core.Compilation.RegVm
                             Height = _h - np,
                             Params = np,
                             Results = ft.ResultType.Arity,
+                            ParamTypes = ft.ParameterTypes.Types,
+                            ResultTypes = ft.ResultType.Types,
                             Start = _code.Count,
                         };
                         _ctl.Add(f);
@@ -636,6 +852,8 @@ namespace Wacs.Core.Compilation.RegVm
                             Height = _h - np,
                             Params = np,
                             Results = ft.ResultType.Arity,
+                            ParamTypes = ft.ParameterTypes.Types,
+                            ResultTypes = ft.ResultType.Types,
                             ElsePatch = patch,
                         });
                         break;
@@ -656,6 +874,7 @@ namespace Wacs.Core.Compilation.RegVm
                         f.HasElse = true;
                         _h = Math.Min(_h, f.Height);
                         ResetStack(f.Height + f.Params);
+                        SetClasses(f.Height, f.ParamTypes);
                         dead = false;
                         Label();
                         break;
@@ -684,6 +903,7 @@ namespace Wacs.Core.Compilation.RegVm
                                 Resolve(p, here);
                         _h = Math.Min(_h, f.Height);
                         ResetStack(f.Height + f.Results);
+                        SetClasses(f.Height, f.ResultTypes);
                         dead = false;
                         Label();
                         break;
@@ -774,17 +994,18 @@ namespace Wacs.Core.Compilation.RegVm
                     case OpCode.Select:
                     case OpCode.SelectT:
                     {
+                        bool isRef = _ref[_h - 2];
                         int rc = Reg(_h - 1);
                         int r2 = Reg(_h - 2);
                         int r1 = Reg(_h - 3);
                         _h -= 3;
-                        int dst = PushT();
-                        _prod[_h - 1] = Emit(RegOp.Select, dst, r1, r2, rc);
+                        int dst = isRef ? PushR() : PushT();
+                        _prod[_h - 1] = Emit(isRef ? RegOp.SelectRef : RegOp.Select, dst, r1, r2, rc);
                         break;
                     }
 
                     case OpCode.LocalGet:
-                        Push(L, (ulong)((InstLocalGet)inst).GetIndex());
+                        PushLocal(((InstLocalGet)inst).GetIndex());
                         break;
 
                     case OpCode.LocalSet:
@@ -797,16 +1018,19 @@ namespace Wacs.Core.Compilation.RegVm
 
                     case OpCode.GlobalGet:
                     {
-                        int dst = PushT();
-                        _prod[_h - 1] = Emit(RegOp.GlobalGet, dst, imm: (ulong)((InstGlobalGet)inst).GetIndex());
+                        int gi = ((InstGlobalGet)inst).GetIndex();
+                        bool isRef = _mod.Globals[gi].Type.ContentType.IsRefType();
+                        int dst = isRef ? PushR() : PushT();
+                        _prod[_h - 1] = Emit(isRef ? RegOp.GlobalGetRef : RegOp.GlobalGet, dst, imm: (ulong)gi);
                         break;
                     }
 
                     case OpCode.GlobalSet:
                     {
+                        bool isRef = _ref[_h - 1];
                         int r = Reg(_h - 1);
                         _h--;
-                        Emit(RegOp.GlobalSet, r, imm: (ulong)((InstGlobalSet)inst).GetIndex());
+                        Emit(isRef ? RegOp.GlobalSetRef : RegOp.GlobalSet, r, imm: (ulong)((InstGlobalSet)inst).GetIndex());
                         break;
                     }
 
@@ -832,6 +1056,26 @@ namespace Wacs.Core.Compilation.RegVm
                         FinishCall(ft, argBase);
                         break;
                     }
+
+                    case OpCode.RefNull:
+                    {
+                        int dst = PushR();
+                        _prod[_h - 1] = Emit(RegOp.RefNull, dst, imm: (ulong)(uint)((InstRefNull)inst).Type);
+                        break;
+                    }
+
+                    case OpCode.RefIsNull:
+                    {
+                        int r = Reg(_h - 1);
+                        _h--;
+                        int dst = PushT();
+                        _prod[_h - 1] = Emit(RegOp.RefIsNull, dst, r);
+                        break;
+                    }
+
+                    case OpCode.FB:
+                        Gc(inst);
+                        break;
 
                     case OpCode.I32Const:
                         Push(K, (ulong)(uint)((InstI32Const)inst).Value);
@@ -957,11 +1201,11 @@ namespace Wacs.Core.Compilation.RegVm
                     }
                     else
                     {
-                        Emit(RegOp.Mov, x, Slot(top));
+                        Move(x, Slot(top), _refLocal[x]);
                     }
                     break;
                 case L:
-                    if ((int)_val[top] != x) Emit(RegOp.Mov, x, (int)_val[top]);
+                    if ((int)_val[top] != x) Move(x, (int)_val[top], _refLocal[x]);
                     break;
                 default:
                     Emit(RegOp.Const, x, imm: _val[top]);
@@ -969,7 +1213,7 @@ namespace Wacs.Core.Compilation.RegVm
             }
 
             _h--;
-            if (tee) Push(L, (ulong)x);
+            if (tee) PushLocal(x);
         }
 
         /// <summary>Puts the call's arguments in their slots and returns the first one's depth.</summary>
@@ -984,7 +1228,7 @@ namespace Wacs.Core.Compilation.RegVm
         {
             _h = argBase;
             int r = ft.ResultType.Arity;
-            for (int k = 0; k < r; k++) Push(T, 0);
+            for (int k = 0; k < r; k++) Push(T, 0, ft.ResultType.Types[k].IsRefType());
             // The callee's frame overlays the argument slots even when it returns nothing.
             if (argBase + 1 > _maxH) _maxH = argBase + 1;
         }
@@ -1047,6 +1291,167 @@ namespace Wacs.Core.Compilation.RegVm
             _h -= 2;
             Push(T, 0);
             _prod[_h - 1] = instr;
+        }
+
+        // ------------------------------------------------------------------------
+        // GC
+        // ------------------------------------------------------------------------
+
+        /// <summary>Offset of a field or element read from its 64-bit form: 0..6.</summary>
+        private int GetForm(FieldType ft, PackedExt sx)
+        {
+            var st = ft.StorageType;
+            if (st == ValType.I8) return sx == PackedExt.Signed ? 2 : 4;
+            if (st == ValType.I16) return sx == PackedExt.Signed ? 3 : 5;
+            var t = ft.UnpackType();
+            if (t.IsRefType()) return 6;
+            if (t == ValType.I64 || t == ValType.F64) return 0;
+            if (t == ValType.I32 || t == ValType.F32) return 1;
+            _failed = true;
+            return 0;
+        }
+
+        /// <summary>Offset of a field or element write from its 64-bit form: 0..2.</summary>
+        private int SetForm(FieldType ft)
+        {
+            var t = ft.UnpackType();
+            if (t.IsRefType()) return 2;
+            if (t == ValType.I64 || t == ValType.F64) return 0;
+            if (t == ValType.I32 || t == ValType.F32) return 1;
+            _failed = true;
+            return 0;
+        }
+
+        private void Gc(InstructionBase inst)
+        {
+            var types = _mod.Instance.Types;
+            switch (inst.Op.xFB)
+            {
+                case GcCode.StructNew:
+                {
+                    var x = ((InstStructNew)inst).X;
+                    int n = ((StructType)types[x].Expansion).FieldTypes.Length;
+                    MaterializeTop(n);
+                    int first = _h - n;
+                    _h = first;
+                    int dst = PushR();
+                    // The fields are read before the result is written to the first one's slot.
+                    Emit(RegOp.StructNew, dst, Slot(first), imm: (ulong)(uint)x.Value);
+                    break;
+                }
+                case GcCode.StructNewDefault:
+                {
+                    int dst = PushR();
+                    _prod[_h - 1] = Emit(RegOp.StructNewDefault, dst, imm: (ulong)(uint)((InstStructNewDefault)inst).X.Value);
+                    break;
+                }
+                case GcCode.StructGet:
+                case GcCode.StructGetS:
+                case GcCode.StructGetU:
+                {
+                    var sg = (InstStructGet)inst;
+                    var ft = ((StructType)types[sg.X].Expansion).FieldTypes[sg.FieldIndex];
+                    int form = GetForm(ft, sg.SignExtension);
+                    int r = Reg(_h - 1);
+                    _h--;
+                    int dst = form == 6 ? PushR() : PushT();
+                    _prod[_h - 1] = Emit((RegOp)((int)RegOp.StructGet64 + form), dst, r, imm: (ulong)(uint)sg.FieldIndex);
+                    break;
+                }
+                case GcCode.StructSet:
+                {
+                    var ss = (InstStructSet)inst;
+                    var ft = ((StructType)types[ss.X].Expansion).FieldTypes[(int)ss.Y.Value];
+                    int form = SetForm(ft);
+                    int v = Reg(_h - 1);
+                    int r = Reg(_h - 2);
+                    _h -= 2;
+                    Emit((RegOp)((int)RegOp.StructSet64 + form), r, v, imm: (ulong)(uint)ss.Y.Value);
+                    break;
+                }
+                case GcCode.ArrayNew:
+                {
+                    var x = ((InstArrayNew)inst).X;
+                    MaterializeTop(2);
+                    int first = _h - 2;
+                    _h = first;
+                    int dst = PushR();
+                    Emit(RegOp.ArrayNew, dst, Slot(first), imm: (ulong)(uint)x.Value);
+                    break;
+                }
+                case GcCode.ArrayNewDefault:
+                {
+                    int n = Reg(_h - 1);
+                    _h--;
+                    int dst = PushR();
+                    _prod[_h - 1] = Emit(RegOp.ArrayNewDefault, dst, n, imm: (ulong)(uint)((InstArrayNewDefault)inst).X.Value);
+                    break;
+                }
+                case GcCode.ArrayNewData:
+                {
+                    var nd = (InstArrayNewData)inst;
+                    int n = Reg(_h - 1);
+                    int s = Reg(_h - 2);
+                    _h -= 2;
+                    int dst = PushR();
+                    _prod[_h - 1] = Emit(RegOp.ArrayNewData, dst, s, n,
+                        imm: (ulong)(uint)nd.X.Value | (ulong)(uint)nd.Y.Value << 32);
+                    break;
+                }
+                case GcCode.ArrayGet:
+                case GcCode.ArrayGetS:
+                case GcCode.ArrayGetU:
+                {
+                    var ag = (InstArrayGet)inst;
+                    var ft = ((ArrayType)types[ag.X].Expansion).ElementType;
+                    int form = GetForm(ft, ag.SignExtension);
+                    int i = Reg(_h - 1);
+                    int r = Reg(_h - 2);
+                    _h -= 2;
+                    int dst = form == 6 ? PushR() : PushT();
+                    _prod[_h - 1] = Emit((RegOp)((int)RegOp.ArrayGet64 + form), dst, r, i);
+                    break;
+                }
+                case GcCode.ArraySet:
+                {
+                    var ft = ((ArrayType)types[((InstArraySet)inst).X].Expansion).ElementType;
+                    int form = SetForm(ft);
+                    int v = Reg(_h - 1);
+                    int i = Reg(_h - 2);
+                    int r = Reg(_h - 3);
+                    _h -= 3;
+                    Emit((RegOp)((int)RegOp.ArraySet64 + form), r, i, v);
+                    break;
+                }
+                case GcCode.ArrayLen:
+                {
+                    int r = Reg(_h - 1);
+                    _h--;
+                    int dst = PushT();
+                    _prod[_h - 1] = Emit(RegOp.ArrayLen, dst, r);
+                    break;
+                }
+                case GcCode.ArrayCopy:
+                {
+                    // dst, d, src, s, n
+                    MaterializeTop(5);
+                    _h -= 5;
+                    Emit(RegOp.ArrayCopy, Slot(_h));
+                    break;
+                }
+                case GcCode.ArrayInitData:
+                {
+                    // array, d, s, n
+                    var id = (InstArrayInitData)inst;
+                    MaterializeTop(4);
+                    _h -= 4;
+                    Emit(RegOp.ArrayInitData, Slot(_h), imm: (ulong)(uint)id.X.Value | (ulong)(uint)id.Y.Value << 32);
+                    break;
+                }
+                default:
+                    _failed = true;
+                    break;
+            }
         }
 
         private static RegOp LoadOp(OpCode op)
