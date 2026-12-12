@@ -15,7 +15,7 @@ using Wacs.Core.OpCodes;
 namespace Wacs.Core
 {
     /// <summary>
-    /// Maps FluentValidation property paths
+    /// Maps validation property paths
     /// (<c>Function[N].Expression[M].Block[K]…</c>) to a line number
     /// in the canonical WAT rendering of this module, plus the mnemonic
     /// of the instruction at that path. The CLI's <c>wacs run</c>

@@ -14,7 +14,6 @@
 
 using System;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Attributes;
 using Wacs.Core.Instructions.Reference;
 using Wacs.Core.OpCodes;
@@ -151,7 +150,7 @@ namespace Wacs.Core.Types
             public Validator()
             {
                 // @Spec 3.2.4.1. limits reftype
-                RuleFor(tt => tt.Limits)
+                RuleFor("Limits", tt => tt.Limits)
                     .Custom((limits, ctx) =>
                     {
                         var v = limits.AddressType == AddrType.I64 ? Limits64 : Limits;
@@ -159,10 +158,10 @@ namespace Wacs.Core.Types
                         foreach (var failure in result.Errors)
                             ctx.AddFailure(failure);
                     });
-                RuleFor(tt => tt.ElementType)
+                RuleFor("ElementType", tt => tt.ElementType)
                     .Must((_, type, ctx) => type.Validate(ctx.GetValidationContext().Types))
                     .WithMessage(tt => $"TableType had invalid ElementType {tt.ElementType}");
-                RuleFor(tt => tt.Init)
+                RuleFor("Init", tt => tt.Init)
                     .Custom((expr, ctx) =>
                     {
                         var validationContext = ctx.GetValidationContext();

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Wacs.Core.Validation;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
 
@@ -95,7 +95,7 @@ namespace Wacs.Core.Types
             {
                 // @Spec 3.2.5.1. limits
                 // memory32: K = 2^16 pages (4 GiB); memory64: K = 2^48 pages
-                RuleFor(mt => mt.Limits)
+                RuleFor("Limits", mt => mt.Limits)
                     .Custom((limits, ctx) =>
                     {
                         var v = limits.AddressType == AddrType.I64 ? Mem64Limits : Mem32Limits;

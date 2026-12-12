@@ -14,6 +14,7 @@
 //  * limitations under the License.
 //  */
 
+using Wacs.Core.Validation;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -21,7 +22,6 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using FluentValidation;
 using Wacs.Core;
 using Wacs.Core.Runtime;
 using Wacs.Core.Runtime.Exceptions;

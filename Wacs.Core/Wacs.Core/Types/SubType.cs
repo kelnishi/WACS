@@ -15,7 +15,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
 using Wacs.Core.Validation;
@@ -102,12 +101,12 @@ namespace Wacs.Core.Types
             ///https://webassembly.github.io/gc/core/bikeshed/index.html#-hrefsyntax-subtypemathsfsubhrefsyntax-subtypemathsffinalyasthrefsyntax-comptypemathitcomptype
             public Validator(RecursiveType recType)
             {
-                RuleFor(st => st.Body)
+                RuleFor("Body", st => st.Body)
                     .SetValidator(new CompositeType.Validator());
-                RuleFor(st => st.SuperTypeIndexes)
+                RuleFor("SuperTypeIndexes", st => st.SuperTypeIndexes)
                     .Must(types => types.Length < 2)
                     .WithMessage("SubType can have at most 1 super type");
-                RuleFor(st => st)
+                RuleForSelf()
                     .Custom((sub, ctx) =>
                     {
                         var vContext = ctx.GetValidationContext();

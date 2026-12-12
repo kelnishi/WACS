@@ -750,14 +750,20 @@ namespace Wacs.Compilation
             // Helper for the tail-call-after-resolve body. "wasmFunc" must already
             // be in scope with the FunctionInstance.
             string tailPopAndSwitch = rentAndPopArgs + " " + rentFrame + " " +
-                // Release current frame's rented+Frame without pushing.
+                // Release the current frame without pushing. Its locals array comes out
+                // of Frame.Locals first: ReturnFrame clears the frame.
                 "var __prevFrame = ctx.Frame; " +
-                "ctx.ReturnFrame(__prevFrame); " +
-                // Current function's own rented locals: we need to return those too.
-                // The current _localsSpan is a Memory view into the current rented. Get
-                // the underlying array via MemoryMarshal.TryGetArray on the Frame's Locals.
                 "if (System.Runtime.InteropServices.MemoryMarshal.TryGetArray<Wacs.Core.Runtime.Value>(__prevFrame.Locals, out var __seg) && __seg.Array != null) " +
                 "System.Buffers.ArrayPool<Wacs.Core.Runtime.Value>.Shared.Return(__seg.Array, clearArray: true); " +
+                "ctx.ReturnFrame(__prevFrame); " +
+                // Below the entry depth, the top call-stack entry names the locals array
+                // that pop and unwind return. That is the array just released, so the
+                // entry takes the callee's in its place. At the entry depth there is no
+                // such entry: InvokeWasm returns the locals of whichever frame is current.
+                "if (ctx._switchCallStack.Count > _baseDepth) { " +
+                "var __top = ctx._switchCallStack.Pop(); " +
+                "ctx._switchCallStack.Push(new Wacs.Core.Compilation.SwitchCallFrame(" +
+                "__top.Code, __top.Handlers, __top.WasmFrame, __top.ResumePc, __rented, __top.CallerStackBase)); } " +
                 switchToCallee;
 
             // 0x12 ReturnCall
