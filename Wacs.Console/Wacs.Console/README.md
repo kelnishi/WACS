@@ -210,7 +210,7 @@ wacs run app.wasm --bind ./MyGameHost.dll
 | `-m, --module <name>` | `_` | Name to register the instantiated module under. |
 | `-e, --env K=V` | — | WASI Preview 1 environ. Repeat or comma-separate. |
 | `-d, --dir <path>` | — | Preopen directory. Bare path mounts at `/<basename>`; `host::guest` syntax (matches wasmtime) sets the guest mount explicitly. Honored on both `--wasi` (Preview 1) and `--wasip2` (Preview 2). Repeat or comma-separate. |
-| `--wasi` | off | Bind WASI Preview 1 host imports. |
+| `--wasi` | off | Bind WASI Preview 1 host imports when running several core modules. A single core module gets them without the flag whenever it imports `wasi_snapshot_preview1`. |
 | `--bind <asm>` | — | Load `IBindable` host packages. Accepts a file path (`Assembly.LoadFrom`) or assembly name (`Assembly.Load`). Repeat or comma-separate. |
 | `--host-package <name>` | — | Component-mode `[WitSource]` host package(s). Accepts assembly name or file path. |
 | `--wasip2` | off | Shorthand: `--host-package Wacs.WASI.Preview2 + Wacs.WASI.Preview2.DependencyInjection`. The DI sibling carries the SourceGen-shape impl classes the transpiler instantiates for `[constructor]X`; both halves are needed for direct-link emit. See [`docs/COMPONENT_CHAINING.md`](../../docs/COMPONENT_CHAINING.md). |

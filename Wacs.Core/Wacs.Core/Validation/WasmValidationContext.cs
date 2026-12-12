@@ -17,7 +17,6 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
-using FluentValidation;
 using Wacs.Core.Instructions;
 using Wacs.Core.OpCodes;
 using Wacs.Core.Runtime;
@@ -34,7 +33,7 @@ namespace Wacs.Core.Validation
     {
         private static Stack<Value> _aside = new();
         // The path from the module to the node being validated. A frame's
-        // FluentValidation context is only needed to report a failure or to run
+        // ValidationContext is only needed to report a failure or to run
         // a rule-based validator, so instruction and block frames are pushed
         // without one and get it on demand.
         private readonly List<PathFrame> _path = new();
@@ -164,7 +163,7 @@ namespace Wacs.Core.Validation
         /// being validated. Returns null when the instruction is valid, and the
         /// failures otherwise.
         /// </summary>
-        internal List<FluentValidation.Results.ValidationFailure>? ValidateInstruction(InstructionBase inst, int index)
+        internal List<ValidationFailure>? ValidateInstruction(InstructionBase inst, int index)
         {
             int depth = PushPath(inst, index);
             try
@@ -186,7 +185,7 @@ namespace Wacs.Core.Validation
             }
         }
 
-        private List<FluentValidation.Results.ValidationFailure> ReportInstructionFailure(
+        private List<ValidationFailure> ReportInstructionFailure(
             InstructionBase inst, int depth, Exception exc)
         {
             var context = ContextAt<InstructionBase>(depth);
@@ -274,7 +273,7 @@ namespace Wacs.Core.Validation
         // Drops the frame at depth and anything a failed nested validation left above it.
         private void PopPathTo(int depth) => _path.RemoveRange(depth, _path.Count - depth);
 
-        // The FluentValidation context for the frame at depth, typed for T.
+        // The ValidationContext for the frame at depth, typed for T.
         // Frames below it get untyped contexts; only their property chain is read.
         private ValidationContext<T> ContextAt<T>(int depth)
             where T : class
@@ -330,7 +329,7 @@ namespace Wacs.Core.Validation
         {
             public InstructionValidator()
             {
-                RuleFor(inst => inst)
+                RuleForSelf()
                     .Custom((inst, ctx) =>
                     {
                         try
@@ -355,7 +354,7 @@ namespace Wacs.Core.Validation
         {
             public InstructionFailureReporter(Exception failure)
             {
-                RuleFor(inst => inst)
+                RuleForSelf()
                     .Custom((inst, ctx) => AddInstructionFailure(inst, ctx, failure));
             }
         }

@@ -1,0 +1,167 @@
+--- a/Wacs.Core/Wacs.Core/Instructions/SIMD/ViBinOp.cs
++++ b/Wacs.Core/Wacs.Core/Instructions/SIMD/ViBinOp.cs
+@@ -129,8 +129,13 @@
+         [OpHandler(SimdCode.I16x8Add)]
+         internal static void ExecuteI16x8Add(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
+             V128 v2 = context.OpStack.PopV128();
+             V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<short>(v1) + Wacs.Core.Instructions.Numeric.V128Intrinsics.As<short>(v2)));
++#else
++            V128 v2 = context.OpStack.PopV128();
++            V128 v1 = context.OpStack.PopV128();
+             V128 result = new V128(
+                 (short)(v1.I16x8_0 + v2.I16x8_0),
+                 (short)(v1.I16x8_1 + v2.I16x8_1),
+@@ -142,6 +147,7 @@
+                 (short)(v1.I16x8_7 + v2.I16x8_7)
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         [OpHandler(SimdCode.I16x8Sub)]
+@@ -216,6 +222,11 @@
+ 
+         internal static void ExecuteI16x8Mul(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
++            V128 v2 = context.OpStack.PopV128();
++            V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<short>(v1) * Wacs.Core.Instructions.Numeric.V128Intrinsics.As<short>(v2)));
++#else
+             V128 v2 = context.OpStack.PopV128();
+             V128 v1 = context.OpStack.PopV128();
+             V128 result = new V128(
+@@ -229,6 +240,7 @@
+                 (short)(v1.I16x8_7 * v2.I16x8_7)
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         [OpHandler(SimdCode.I32x4Mul)]
+--- a/Wacs.Core/Wacs.Core/Instructions/SIMD/VfBinOp.cs
++++ b/Wacs.Core/Wacs.Core/Instructions/SIMD/VfBinOp.cs
+@@ -43,6 +43,11 @@
+         [OpHandler(SimdCode.F32x4Add)]
+         internal static void ExecuteF32x4Add(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
++            V128 v2 = context.OpStack.PopV128();
++            V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<float>(v1) + Wacs.Core.Instructions.Numeric.V128Intrinsics.As<float>(v2)));
++#else
+             V128 val2 = context.OpStack.PopV128();
+             V128 val1 = context.OpStack.PopV128();
+             V128 result = new V128(
+@@ -52,6 +57,7 @@
+                 val1.F32x4_3 + val2.F32x4_3
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         [OpHandler(SimdCode.F32x4Sub)]
+@@ -71,6 +77,11 @@
+         [OpHandler(SimdCode.F32x4Mul)]
+         internal static void ExecuteF32x4Mul(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
++            V128 v2 = context.OpStack.PopV128();
++            V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<float>(v1) * Wacs.Core.Instructions.Numeric.V128Intrinsics.As<float>(v2)));
++#else
+             V128 val2 = context.OpStack.PopV128();
+             V128 val1 = context.OpStack.PopV128();
+             V128 result = new V128(
+@@ -80,6 +91,7 @@
+                 val1.F32x4_3 * val2.F32x4_3
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         [OpHandler(SimdCode.F32x4Div)]
+--- a/Wacs.Core/Wacs.Core/Instructions/SIMD/ViConvert.cs
++++ b/Wacs.Core/Wacs.Core/Instructions/SIMD/ViConvert.cs
+@@ -121,8 +121,13 @@
+ 
+         internal static void ExecuteI8x16NarrowI16x8U(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
+             V128 v2 = context.OpStack.PopV128();
+             V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.NarrowUnsigned(v1, v2));
++#else
++            V128 v2 = context.OpStack.PopV128();
++            V128 v1 = context.OpStack.PopV128();
+             V128 result = new V128(
+                 (byte)Math.Min(Math.Max(v1.I16x8_0, byte.MinValue), byte.MaxValue),
+                 (byte)Math.Min(Math.Max(v1.I16x8_1, byte.MinValue), byte.MaxValue),
+@@ -142,6 +147,7 @@
+                 (byte)Math.Min(Math.Max(v2.I16x8_7, byte.MinValue), byte.MaxValue)
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         internal static void ExecuteI16x8NarrowI32x4S(ExecContext context)
+@@ -212,6 +218,10 @@
+ 
+         internal static void ExecuteI16x8ExtendLowI8x16U(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
++            V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(System.Runtime.Intrinsics.Vector128.WidenLower(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<byte>(v1))));
++#else
+             V128 v = context.OpStack.PopV128();
+             V128 result = new V128(
+                 (ushort)v.U8x16_0,
+@@ -224,10 +234,15 @@
+                 (ushort)v.U8x16_7
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         internal static void ExecuteI16x8ExtendHighI8x16U(ExecContext context)
+         {
++#if NET8_0_OR_GREATER
++            V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(System.Runtime.Intrinsics.Vector128.WidenUpper(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<byte>(v1))));
++#else
+             V128 v = context.OpStack.PopV128();
+             V128 result = new V128(
+                 (ushort)v.U8x16_8,
+@@ -240,6 +255,7 @@
+                 (ushort)v.U8x16_F
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         internal static void ExecuteI32x4ExtendLowI16x8S(ExecContext context)
+--- a/Wacs.Core/Wacs.Core/Instructions/SIMD/ViShiftOp.cs
++++ b/Wacs.Core/Wacs.Core/Instructions/SIMD/ViShiftOp.cs
+@@ -147,6 +147,11 @@
+ 
+         internal static void ExecuteI16x8ShrU(ExecContext context) 
+         {
++#if NET8_0_OR_GREATER
++            int shift = context.OpStack.PopI32();
++            V128 v1 = context.OpStack.PopV128();
++            context.OpStack.PushV128(Wacs.Core.Instructions.Numeric.V128Intrinsics.From(System.Runtime.Intrinsics.Vector128.ShiftRightLogical(Wacs.Core.Instructions.Numeric.V128Intrinsics.As<ushort>(v1), shift & 15)));
++#else
+             int shiftAmount = context.OpStack.PopI32();
+             V128 val = context.OpStack.PopV128();
+             V128 result = new V128(
+@@ -160,6 +165,7 @@
+                 (ushort)(val.U16x8_7 >> shiftAmount%16)
+             );
+             context.OpStack.PushV128(result);
++#endif
+         }
+ 
+         internal static void ExecuteI32x4Shl(ExecContext context) 

@@ -82,18 +82,26 @@ namespace Wacs.Transpiler.AOT
     /// </summary>
     public class StackAnalysis
     {
-        // Per-site info: singleton instructions (ALU/relop/test ops like
-        // InstI32BinOp.I32Add, InstI32RelOp.I32Eq, etc.) are still shared
-        // across call sites in the interpreter, so a Dictionary<Inst, Info>
-        // keyed by reference identity collapses their per-site data. We use
-        // per-inst FIFO queues instead — each Get() dequeues one entry,
-        // yielding distinct info for each emission site. Analysis visits
-        // and emission traverse in the same order, so the sequence aligns.
-        // (Const, drop, return, nop, local.get and friends are now per-
-        // occurrence, but the queue cost is unchanged.)
-        private readonly Dictionary<InstructionBase, Queue<InstructionInfo>> _infoByInst = new();
-        // Analysis-internal direct lookup (for per-site block instructions during
-        // sub-block processing — these aren't singletons so identity keys work).
+        // Per-site info, in the order analysis visited the sites. Singleton
+        // instructions (ALU/relop/test ops like InstI32BinOp.I32Add) are shared
+        // across sites, so an instruction reference names several entries; Get
+        // hands them out first-in, first-out per reference. Emission traverses
+        // in the order analysis did, so the next site asked for is almost
+        // always the entry at _cursor. A taken entry has its _site set to null.
+        private InstructionBase?[] _site = new InstructionBase?[64];
+        private InstructionInfo[] _info = new InstructionInfo[64];
+        private int _count;
+        private int _cursor;
+        // Entries before _cursor that emission has not asked for, as a count and
+        // by instruction reference in visit order. While there are none, the entry
+        // at _cursor is the oldest for its reference. Emission passes entries over
+        // when it defers a region, such as a cold arm it emits after the function
+        // body, so the lookup by reference keeps a function with one deferred
+        // region off a scan per instruction.
+        private int _passedOver;
+        private Dictionary<InstructionBase, Queue<int>>? _passedOverByRef;
+        // Analysis-internal direct lookup for block and loop instructions,
+        // which are per-site, so identity keys work.
         private readonly Dictionary<InstructionBase, InstructionInfo> _blockInfoForAnalysis = new();
 
         private readonly Stack<AnalysisBlock> _blockStack = new();
@@ -110,8 +118,46 @@ namespace Wacs.Transpiler.AOT
         /// </summary>
         public InstructionInfo? Get(InstructionBase inst)
         {
-            if (_infoByInst.TryGetValue(inst, out var queue) && queue.Count > 0)
-                return queue.Dequeue();
+            int at = _cursor;
+            if (_passedOver != 0
+                && _passedOverByRef!.TryGetValue(inst, out var waiting) && waiting.Count != 0)
+            {
+                // An entry passed over earlier is older than anything at the cursor.
+                int i = waiting.Dequeue();
+                _passedOver--;
+                _site[i] = null;
+                return _info[i];
+            }
+            if (at < _count && ReferenceEquals(_site[at], inst))
+            {
+                _site[at] = null;
+                _cursor = at + 1;
+                return _info[at];
+            }
+            return TakeAhead(inst);
+        }
+
+        // The next entry for this reference after the cursor. The entries
+        // between become passed over.
+        private InstructionInfo? TakeAhead(InstructionBase inst)
+        {
+            for (int i = _cursor + 1; i < _count; i++)
+            {
+                if (!ReferenceEquals(_site[i], inst)) continue;
+
+                _passedOverByRef ??= new Dictionary<InstructionBase, Queue<int>>(ReferenceEqualityComparer.Instance);
+                for (int j = _cursor; j < i; j++)
+                {
+                    var skipped = _site[j]!;
+                    if (!_passedOverByRef.TryGetValue(skipped, out var queue))
+                        _passedOverByRef[skipped] = queue = new Queue<int>(1);
+                    queue.Enqueue(j);
+                }
+                _passedOver += i - _cursor;
+                _site[i] = null;
+                _cursor = i + 1;
+                return _info[i];
+            }
             return null;
         }
 
@@ -132,7 +178,12 @@ namespace Wacs.Transpiler.AOT
             _stackHeight = 0;
             _unreachable = false;
             _blockStack.Clear();
-            _infoByInst.Clear();
+            Array.Clear(_site, 0, _count);
+            Array.Clear(_info, 0, _count);
+            _count = 0;
+            _cursor = 0;
+            _passedOver = 0;
+            _passedOverByRef?.Clear();
             _blockInfoForAnalysis.Clear();
 
             // Push the implicit function-level block
@@ -167,10 +218,15 @@ namespace Wacs.Transpiler.AOT
                 Unreachable = _unreachable,
                 Excess = 0
             };
-            if (!_infoByInst.TryGetValue(inst, out var queue))
-                _infoByInst[inst] = queue = new Queue<InstructionInfo>();
-            queue.Enqueue(info);
-            _blockInfoForAnalysis[inst] = info;
+            if (_count == _site.Length)
+            {
+                Array.Resize(ref _site, _count * 2);
+                Array.Resize(ref _info, _count * 2);
+            }
+            _site[_count] = inst;
+            _info[_count++] = info;
+            if (inst is InstBlock || inst is InstLoop)
+                _blockInfoForAnalysis[inst] = info;
 
             // GC instructions detected by namespace
             if (inst.GetType().Namespace == "Wacs.Core.Instructions.GC")

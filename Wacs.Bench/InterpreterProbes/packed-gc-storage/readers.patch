@@ -1,0 +1,94 @@
+--- a/Wacs.Core/Wacs.Core/Instructions/GC/Array.cs
++++ b/Wacs.Core/Wacs.Core/Instructions/GC/Array.cs
+@@ -532,23 +532,8 @@
+             //14
+             if (i >= a.Length)
+                 throw new TrapException($"Instruction {Op.GetMnemonic()} failed. {i} is beyond the array bounds {a.Length}");
+-            //15
+-            var fieldVal = a[i];
+-            //16
+-            if (Sx != PackedExt.NotPacked)
+-            {
+-                switch (arrayType.ElementType.StorageType)
+-                {
+-                    case ValType.I8 when Sx == PackedExt.Signed:
+-                        fieldVal.Data.Int32 = (sbyte)fieldVal.Data.Int32; break;
+-                    case ValType.I8 when Sx == PackedExt.Unsigned:
+-                        fieldVal.Data.UInt32 = (byte)fieldVal.Data.UInt32; break;
+-                    case ValType.I16 when Sx == PackedExt.Signed:
+-                        fieldVal.Data.Int32 = (short)fieldVal.Data.Int32; break;
+-                    case ValType.I16 when Sx == PackedExt.Unsigned:
+-                        fieldVal.Data.UInt32 = (ushort)fieldVal.Data.UInt32; break;
+-                }
+-            }
++            //15, 16
++            var fieldVal = Sx == PackedExt.NotPacked ? a[i] : new Value(a.GetInt32(i, Sx));
+             //17
+             context.OpStack.PushValue(fieldVal);
+         }
+--- a/Wacs.Core/Wacs.Core/Instructions/GC/ArrayExtraHandlers.cs
++++ b/Wacs.Core/Wacs.Core/Instructions/GC/ArrayExtraHandlers.cs
+@@ -186,15 +186,7 @@
+             var a = (StoreArray)arrRef.GcRef!;
+             if ((uint)idx >= (uint)a.Length)
+                 throw new Wacs.Core.Runtime.Types.TrapException("array.get_s: out of bounds");
+-            var v = a[idx];
+-            var defType = ctx.Frame.Module.Types[(TypeIdx)typeIdx];
+-            var arrayType = (ArrayType)defType.Expansion;
+-            return arrayType.ElementType.StorageType switch
+-            {
+-                ValType.I8 => (int)(sbyte)v.Data.Int32,
+-                ValType.I16 => (int)(short)v.Data.Int32,
+-                _ => v.Data.Int32,
+-            };
++            return a.GetInt32(idx, PackedExt.Signed);
+         }
+ 
+         // 0xFB 0x0D array.get_u — packed unsigned (i8/i16 → u32).
+@@ -206,15 +198,7 @@
+             var a = (StoreArray)arrRef.GcRef!;
+             if ((uint)idx >= (uint)a.Length)
+                 throw new Wacs.Core.Runtime.Types.TrapException("array.get_u: out of bounds");
+-            var v = a[idx];
+-            var defType = ctx.Frame.Module.Types[(TypeIdx)typeIdx];
+-            var arrayType = (ArrayType)defType.Expansion;
+-            return arrayType.ElementType.StorageType switch
+-            {
+-                ValType.I8 => (int)(byte)v.Data.Int32,
+-                ValType.I16 => (int)(ushort)v.Data.Int32,
+-                _ => v.Data.Int32,
+-            };
++            return a.GetInt32(idx, PackedExt.Unsigned);
+         }
+     }
+ }
+--- a/Wacs.Core/Wacs.Core/Runtime/Builtins/JsStringBuiltins.cs
++++ b/Wacs.Core/Wacs.Core/Runtime/Builtins/JsStringBuiltins.cs
+@@ -268,16 +268,7 @@
+             if (start < 0 || end < start || end > arr.Length)
+                 throw new TrapException("js-string.fromCharCodeArray: range out of bounds");
+ 
+-            int len = end - start;
+-            if (len == 0)
+-            {
+-                PushString(ctx, string.Empty);
+-                return;
+-            }
+-            var sb = new StringBuilder(len);
+-            for (int i = 0; i < len; i++)
+-                sb.Append((char)(ushort)arr[start + i].Data.Int32);
+-            PushString(ctx, sb.ToString());
++            PushString(ctx, arr.ToUtf16String(start, end - start));
+         }
+ 
+         // intoCharCodeArray(externref, arrayref, i32 start) → i32
+@@ -296,8 +287,7 @@
+             if (start < 0 || start + s.Length > arr.Length)
+                 throw new TrapException("js-string.intoCharCodeArray: range out of bounds");
+ 
+-            for (int i = 0; i < s.Length; i++)
+-                arr[start + i] = new Value(s[i]);
++            arr.SetUtf16(start, s);
+             ctx.OpStack.PushValue(new Value(s.Length));
+         }
+     }

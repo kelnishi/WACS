@@ -15,7 +15,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Attributes;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
@@ -81,8 +80,8 @@ namespace Wacs.Core
             {
                 public Validator()
                 {
-                    RuleFor(g => g.Type).SetValidator(new GlobalType.Validator());
-                    RuleFor(g => g.Initializer)
+                    RuleFor("Type", g => g.Type).SetValidator(new GlobalType.Validator());
+                    RuleFor("Initializer", g => g.Initializer)
                         .Custom((expr, ctx) =>
                         {
                             var validationContext = ctx.GetValidationContext();
@@ -103,7 +102,7 @@ namespace Wacs.Core
                             
                             validationContext.PopValidationContext();
                         });
-                    RuleFor(g => g)
+                    RuleForSelf()
                         .Custom((glob, ctx) => 
                             ctx.GetValidationContext().Globals.SetHighWatermark(glob));
                 }

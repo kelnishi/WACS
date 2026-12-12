@@ -13,7 +13,7 @@ using Wacs.Core.Types;
 namespace Wacs.Core.Text
 {
     /// <summary>
-    /// Helpers for parsing FluentValidation property paths emitted by
+    /// Helpers for parsing validation property paths emitted by
     /// <see cref="Wacs.Core.Module.Validate"/>. The paths look like
     /// <c>Function[100].Expression[34].NumericInst</c>; these helpers
     /// extract the function index and id-prefix that consumers

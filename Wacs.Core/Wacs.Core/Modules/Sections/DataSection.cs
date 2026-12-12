@@ -14,7 +14,6 @@
 
 using System;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
@@ -107,7 +106,7 @@ namespace Wacs.Core
             {
                 public Validator()
                 {
-                    RuleFor(d => d.Mode).SetInheritanceValidator(v =>
+                    RuleFor("Mode", d => d.Mode).SetInheritanceValidator(v =>
                     {
                         v.Add(new DataMode.PassiveMode.Validator());
                         v.Add(new DataMode.ActiveMode.Validator());
@@ -141,7 +140,7 @@ namespace Wacs.Core
                 {
                     public Validator()
                     {
-                        RuleFor(mode => mode)
+                        RuleForSelf()
                             .Custom((mode, ctx) =>
                             {
                                 var vContext = ctx.GetValidationContext();
