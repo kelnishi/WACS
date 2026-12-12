@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Validation;
 
@@ -53,7 +52,7 @@ namespace Wacs.Core.Types
             {
                 // @Spec 3.2.2.1. typeidx
                 // @Spec 3.2.2.2. [valtype?]
-                RuleFor(b => b.BlockType)
+                RuleFor("BlockType", b => b.BlockType)
                     .Must((_, type, ctx) => ctx.GetValidationContext().ValidateBlockType(type))
                     .WithMessage("Blocks must have a defined BlockType if not a ValType index");
 

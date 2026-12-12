@@ -13,7 +13,6 @@
 // limitations under the License.
 
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Utilities;
 using Wacs.Core.Validation;
 
@@ -55,15 +54,15 @@ namespace Wacs.Core.Types.Defs
         {
             public Validator()
             {
-                RuleFor(ct => ct.X)
+                RuleFor("X", ct => ct.X)
                     .Must((_, index, ctx) => ctx.GetValidationContext().Tags.Contains(index))
                     .When(ct => ct.Mode is CatchFlags.None or CatchFlags.CatchRef)
                     .WithMessage(ct => $"Validation context did not contain Catch Tag Index {ct.X.Value}");
-                RuleFor(ct => ct.L)
+                RuleFor("L", ct => ct.L)
                     .Must((_, index, ctx) => ctx.GetValidationContext().ContainsLabel(index.Value))
                     .WithMessage(ct => $"Validation context did not contain Catch Label Index {ct.L.Value}");
                 
-                RuleFor(ct => ct)
+                RuleForSelf()
                     .Custom((ct, ctx) =>
                     {
                         var tagIdx = ct.X;
@@ -107,7 +106,7 @@ namespace Wacs.Core.Types.Defs
                     })
                     .When(ct => ct.Mode is CatchFlags.None);
 
-                RuleFor(ct => ct)
+                RuleForSelf()
                     .Custom((ct, ctx) =>
                     {
                         var tagIdx = ct.X;
@@ -153,7 +152,7 @@ namespace Wacs.Core.Types.Defs
                     })
                     .When(ct => ct.Mode is CatchFlags.CatchRef);
 
-                RuleFor(ct => ct)
+                RuleForSelf()
                     .Custom((ct, ctx) =>
                     {
                         var labelIdx = ct.L;
@@ -172,7 +171,7 @@ namespace Wacs.Core.Types.Defs
                     })
                     .When(ct => ct.Mode is CatchFlags.CatchAll);
 
-                RuleFor(ct => ct)
+                RuleForSelf()
                     .Custom((ct, ctx) =>
                     {
                         var labelIdx = ct.L;

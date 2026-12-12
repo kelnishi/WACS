@@ -13,7 +13,6 @@
 // limitations under the License.
 
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
 using Wacs.Core.Validation;
@@ -43,11 +42,11 @@ namespace Wacs.Core.Types
         {
             public Validator()
             {
-                RuleFor(tt => tt.Attribute)
+                RuleFor("Attribute", tt => tt.Attribute)
                     .IsInEnum();
-                RuleFor(tt => tt.TypeIndex)
+                RuleFor("TypeIndex", tt => tt.TypeIndex)
                     .Must((_, index, ctx) => ctx.GetValidationContext().Types.Contains(index));
-                RuleFor(tt => tt)
+                RuleForSelf()
                     .Custom((tt, ctx) =>
                     {
                         var vContext = ctx.GetValidationContext();

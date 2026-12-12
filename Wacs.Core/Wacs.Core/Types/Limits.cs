@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+using Wacs.Core.Validation;
 using System;
 using System.IO;
-using FluentValidation;
 using Wacs.Core.Types.Defs;
 using Wacs.Core.Utilities;
 
@@ -98,14 +98,14 @@ namespace Wacs.Core.Types
             // checks compare as ulong rather than long.
             public Validator(long rangeK) {
                 ulong rangeKU = unchecked((ulong)rangeK);
-                RuleFor(limits => limits.Minimum)
+                RuleFor("Minimum", limits => limits.Minimum)
                     .Must(min => unchecked((ulong)min) <= rangeKU)
                     .WithMessage(l => $"Minimum {(ulong)l.Minimum} exceeds bound {rangeKU}");
                 When(l => l.Maximum.HasValue, () => {
-                    RuleFor(l => l.Maximum)
+                    RuleFor("Maximum", l => l.Maximum)
                         .Must(max => unchecked((ulong)max!.Value) <= rangeKU)
                         .WithMessage(l => $"Maximum {(ulong)l.Maximum!.Value} exceeds bound {rangeKU}");
-                    RuleFor(l => l.Maximum)
+                    RuleFor("Maximum", l => l.Maximum)
                         .Must((l, max) => unchecked((ulong)max!.Value) >= unchecked((ulong)l.Minimum))
                         .WithMessage(l => $"Maximum {(ulong)l.Maximum!.Value} less than minimum {(ulong)l.Minimum}");
                 });

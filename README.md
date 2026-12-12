@@ -81,7 +81,7 @@ Versions auto-update from NuGet. See the [CHANGELOG](CHANGELOG.md) for release n
 - **Unity Compatibility**: Compatible with **Unity 2021.3+** including AOT/IL2CPP modes for iOS.
 - **Godot Compatibility**: Compatible with **Godot Engine - [.NET](https://docs.godotengine.org/en/stable/tutorials/scripting/c_sharp/c_sharp_basics.html)**. 
 - **Pure C# Implementation**: Written in C# 9.0/.NET Standard 2.1. Only the opt-in [register interpreter](#register-interpreter) uses `unsafe` pointer code; the other interpreter modes use none.
-- **No Complex Dependencies**: Uses [FluentValidation](https://github.com/FluentValidation/FluentValidation) and [Microsoft.Extensions.ObjectPool](https://www.nuget.org/packages/Microsoft.Extensions.ObjectPool) as its only dependencies.
+- **No Complex Dependencies**: The .NET 8 build has no package dependencies. The .NET Standard 2.1 build references `System.Runtime.CompilerServices.Unsafe`.
 - **WebAssembly 3.0 Spec Compliance**: Passes the [WebAssembly 3.0](https://webassembly.github.io/spec/core/_download/WebAssembly.pdf) spec [test suite](https://github.com/WebAssembly/spec/tree/wasm-3.0).
 - **First-class WAT / WAST**: Pure-C# reader and writer for the WebAssembly text format. The `wacs` CLI takes `.wat` directly; the spec `.wast` suite parses natively with no external `wast2json` / wabt dependency.
 - **Magical Interop**: Host bindings are validated with reflection, no boilerplate code required.
@@ -471,10 +471,8 @@ This will put the DLLs into your project.
 Import the WasmRunner sample to get started.
 
 ### Manually
-To manually add WACS to a Unity project, you'll need to add the following DLLs to your Assets directory:
+To manually add WACS to a Unity project, you'll need to add the following DLL to your Assets directory:
 - Wacs.Core.dll
-- FluentValidation.dll
-- Microsoft.Extensions.ObjectPool.dll
 
 Set **Player Settings>Other Settings>Api Compatibility Level** to **.NET Standard 2.1**.
 
