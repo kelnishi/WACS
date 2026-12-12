@@ -1,10 +1,10 @@
 # Interpreter probes
 
 Three experiments bound how fast a WACS interpreter can run without runtime code generation, and
-`docs/register-interpreter.md` describes the interpreter built on their answers. A fourth measures what gas metering
-costs in that interpreter. Each answers one question.
+`docs/register-interpreter.md` describes the interpreter built on their answers. Five more measure follow-up
+proposals against the shipped runtimes. Each answers one question.
 
-No solution includes the probes. The first three do not reference `Wacs.Core`; the gas probe builds patched copies of
+No solution includes the probes. The first three do not reference `Wacs.Core`; the other five build patched copies of
 its sources outside the checkout.
 
 | Probe | Question | Files |
@@ -13,6 +13,10 @@ its sources outside the checkout.
 | Op count | How many dispatches does a register IR remove on CoreMark? | `wasmlib.py`, `instrument.py`, `analyze.py`, `run-wasi.js` |
 | Register VM | What throughput does a register IR reach with real handlers? | `regc.py`, `regvm/`, `run-minimal.js` |
 | Gas metering | What does a bound on execution cost in the register interpreter? | `gas-by-block/` |
+| Packed GC storage | What do typed backing arrays for GC arrays save over `Value[]`? | `packed-gc-storage/` |
+| Source lines | How large is a DWARF line reader for trap traces, and what else do traces need? | `source-lines/` |
+| Hardware SIMD | Do `Vector128` bodies make vector instructions 1.5× faster? | `hardware-simd/` |
+| Register GC | What does it cost to compile reference-typed code to register code? | `regvm-gc/` |
 
 The probes take the path of a CoreMark module. `Wacs.Bench/coremark` holds a WASI build and a minimal build.
 
@@ -67,6 +71,30 @@ limit, exception unwinding or reference-typed slots.
 `docs/runtime-followups-plan.md`. Every form costs more than the 10% limit on at least one workload, so the topic is
 dropped and metering stays on the polymorphic interpreter. `gas-by-block/README.md` has the method, the tables and
 the reproduction commands.
+
+## Packed GC storage
+
+`packed-gc-storage/` measures typed backing arrays for GC arrays against topic B of
+`docs/runtime-followups-plan.md`. The GC workload runs faster and allocates 42% less, so the topic passes on its
+measurements. `packed-gc-storage/README.md` has the tables.
+
+## Source lines
+
+`source-lines/` sizes topic D of `docs/runtime-followups-plan.md`: source lines in trap traces. The DWARF line
+reader is small; recording frames and byte offsets at a trap is the larger part of the work.
+`source-lines/README.md` has the breakdown.
+
+## Hardware SIMD
+
+`hardware-simd/` measures `Vector128` bodies for the eight most frequent vector instructions against topic C of
+`docs/runtime-followups-plan.md`. They do not reach 1.5×, so the topic is dropped. The switch runtime's 20 KB
+dispatch frame is the larger cost, and `hardware-simd/README.md` shows where the time goes.
+
+## Register GC
+
+`regvm-gc/` compiles reference-typed code to register code, with a parallel reference file and a verifier of the
+emitted code. The GC workload runs 5.8× to 6.1× faster than on the switch runtime and CoreMark is within noise.
+`regvm-gc/README.md` has the four conditions and the results.
 
 ## Results
 
