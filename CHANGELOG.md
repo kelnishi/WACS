@@ -1,9 +1,9 @@
 # Changelog
 
-## WACS 0.18.0 / WACS.Cli 1.12.2 — validation without FluentValidation
+## WACS 0.18.0 / WACS.Cli 1.12.2 — no FluentValidation or ObjectPool dependency
 
 `Wacs.Core` validates modules with its own rule types and has no
-FluentValidation dependency. The first validation in a process takes 24 ms on
+FluentValidation or `Microsoft.Extensions.ObjectPool` dependency. The first validation in a process takes 24 ms on
 a small module, against 60 ms, because no rule compiles an expression tree.
 
 **Breaking:** `Module.Validate()` returns `Wacs.Core.Validation.ValidationResult`,
@@ -40,8 +40,19 @@ trials 3–6 of six in one process.
   3.0 test suite (5,835 from 255 scripts, 2,563 of them invalid) produces the
   same failures, property names, messages, `ValidationResult.ToString()` and
   `ValidateAndThrow` exception message as 0.17.0, byte for byte.
-* **Unity and other manual installs** need `Wacs.Core.dll` and
-  `Microsoft.Extensions.ObjectPool.dll`; `FluentValidation.dll` is not used.
+* **No `Microsoft.Extensions.ObjectPool` dependency.** Each `ExecContext`
+  keeps its spare frames in a plain stack (`Runtime/FramePool.cs`); a context
+  belongs to one thread, so the pool needs no synchronization. The .NET 8
+  build of `Wacs.Core` has no package dependencies. Recursive `fib(32)` runs
+  6–8% faster in the polymorphic and switch interpreters (726 → 674 ms and
+  889 → 836 ms, medians of seven runs); CoreMark is unchanged within noise.
+* **Breaking:** `Wacs.Core.Utilities.StackPoolPolicy<T>` and
+  `ObjectPoolExtension.Prime` are removed.
+* **Fix:** a tail call at the entry depth of a switch-runtime invocation
+  released the entry frame and its locals array, and the invocation's cleanup
+  released both a second time. Cleanup releases the frame that is current.
+* **Unity and other manual installs** need `Wacs.Core.dll` alone;
+  `FluentValidation.dll` and `Microsoft.Extensions.ObjectPool.dll` are not used.
 * `WACS.Cli` 1.12.2 reads validation results through the new types. Its
   behavior and output are the same.
 
